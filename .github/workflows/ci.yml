@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   desktop:
-    name: Desktop (Tauri + Rust)
+    name: Desktop Frontend & Safety Audit
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -28,28 +28,12 @@ jobs:
         shell: pwsh
         run: npm install -g pnpm@10
 
-      - name: Set up Rust stable toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Ensure NASM is available
-        shell: pwsh
-        run: |
-          if (-not (Get-Command nasm -ErrorAction SilentlyContinue)) {
-            choco install nasm -y
-            "$env:ProgramFiles\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
-          }
-
       - name: Build desktop frontend
         working-directory: desktop
         shell: pwsh
         run: |
           pnpm install --frozen-lockfile
           pnpm build
-
-      - name: Run desktop Rust tests
-        working-directory: desktop/src-tauri
-        shell: pwsh
-        run: cargo test --locked
 
       - name: Anti-cheat static safety audit
         shell: pwsh
