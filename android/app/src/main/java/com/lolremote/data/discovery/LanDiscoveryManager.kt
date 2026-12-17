@@ -49,6 +49,7 @@ class LanDiscoveryManager(private val context: Context) {
                         override fun onServiceLost(serviceInfo: NsdServiceInfo) {}
 
                         override fun onServiceFound(serviceInfo: NsdServiceInfo) {
+                            val outerListener = this
                             @Suppress("DEPRECATION")
                             manager.resolveService(
                                 serviceInfo,
@@ -74,7 +75,7 @@ class LanDiscoveryManager(private val context: Context) {
                                         val port = resolved.port
                                         if (port > 0 && cont.isActive) {
                                             runCatching {
-                                                manager.stopServiceDiscovery(discoveryListener)
+                                                manager.stopServiceDiscovery(outerListener)
                                             }
                                             cont.resume(DiscoveredEndpoint(hostIp, port))
                                         }
