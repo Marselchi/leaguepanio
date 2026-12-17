@@ -1,0 +1,23 @@
+# Node / Vite / Tauri frontend
+desktop/node_modules/
+desktop/dist/
+desktop/.vite/
+
+# Rust / Tauri target artifacts
+desktop/src-tauri/target/
+desktop/src-tauri/gen/schemas/
+
+# Android / Gradle build outputs & secrets
+android/.gradle/
+android/build/
+android/*/build/
+android/local.properties
+android/.idea/
+*.iml
+*.jks
+*.keystore
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+*.log

@@ -1,0 +1,954 @@
+use crate::domain::champ_select::{
+    normalize_champ_select, normalize_spell_selection, resolve_local_player_action,
+    validate_lock_action, ChampSelectDto,
+};
+use crate::domain::runes::{
+    build_perks_metadata, choose_page_to_delete, validate_rune_selection, PerksMetadataDto,
+    RunePageDto,
+};
+use crate::lcu::http::{LcuHttpClient, LcuHttpError};
+use crate::lcu::lockfile::LcuCredentials;
+use crate::lcu::models::{LcuChampSelectSession, LcuReadyCheck, LcuRunePage};
+use crate::lcu::ws::{run_lcu_ws_session, LcuWsEvent};
+use crate::mock::MockLcuState;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::sync::{broadcast, mpsc, watch, Mutex, RwLock};
+
+pub fn now_epoch_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+/// Pre-Game Safety Gate: strictly lock all write actions during loading, active match, or reconnect.
+pub fn is_write_locked(gameflow_phase: &str) -> bool {
+    matches!(
+        gameflow_phase,
+        "Loading" | "GameStart" | "InProgress" | "Reconnect"
+    )
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReadyCheckDto {
+    pub state: String,
+    pub player_response: String,
+    pub timer_seconds: f64,
+    pub time_remaining_ms: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StateSnapshotDto {
+    pub lcu_connected: bool,
+    pub gameflow_phase: String,
+    pub ready_check: Option<ReadyCheckDto>,
+    pub champ_select: Option<ChampSelectDto>,
+    pub rune_pages: Vec<RunePageDto>,
+    pub current_rune_page_id: Option<i64>,
+    pub owned_page_count: u32,
+    pub max_rune_page_count: u32,
+    pub pickable_champion_ids: Vec<i64>,
+    pub bannable_champion_ids: Vec<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunesUpdateDto {
+    pub rune_pages: Vec<RunePageDto>,
+    pub current_rune_page_id: Option<i64>,
+    pub owned_page_count: u32,
+    pub max_rune_page_count: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerEvent {
+    #[serde(rename = "type")]
+    pub event_type: String,
+    pub server_time_ms: i64,
+    pub payload: Value,
+}
+
+#[derive(Debug, Clone)]
+pub struct ActionError {
+    pub status: u16,
+    pub code: &'static str,
+    pub message: String,
+}
+
+impl ActionError {
+    pub fn bad_request(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            status: 400,
+            code,
+            message: message.into(),
+        }
+    }
+
+    pub fn conflict(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            status: 409,
+            code,
+            message: message.into(),
+        }
+    }
+
+    pub fn disconnected() -> Self {
+        Self {
+            status: 503,
+            code: "LCU_DISCONNECTED",
+            message: "League Client is not running or LCU connection is unavailable".to_string(),
+        }
+    }
+
+    pub fn from_lcu(err: LcuHttpError) -> Self {
+        match err {
+            LcuHttpError::Transport(e) => Self {
+                status: 503,
+                code: "LCU_DISCONNECTED",
+                message: format!("Failed to reach League Client: {e}"),
+            },
+            LcuHttpError::Status { status, body } => Self {
+                status: 502,
+                code: "LCU_ERROR",
+                message: format!("League Client rejected request ({status}): {body}"),
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApplyRunePageInput {
+    pub target_page_id: Option<i64>,
+    pub name: String,
+    pub primary_style_id: i64,
+    pub sub_style_id: i64,
+    pub selected_perk_ids: Vec<i64>,
+}
+
+#[derive(Debug, Default)]
+pub struct InternalState {
+    pub lcu_connected: bool,
+    pub gameflow_phase: String,
+    pub ready_check: Option<LcuReadyCheck>,
+    pub ready_check_observed_at_ms: i64,
+    pub champ_select_raw: Option<LcuChampSelectSession>,
+    pub champ_select_observed_at_ms: i64,
+    pub rune_pages_raw: Vec<LcuRunePage>,
+    pub current_rune_page_id: Option<i64>,
+    pub owned_page_count: u32,
+    pub can_add_custom_page: bool,
+    pub max_rune_page_count: u32,
+    pub pickable_champion_ids: Vec<i64>,
+    pub bannable_champion_ids: Vec<i64>,
+    pub perks_metadata: PerksMetadataDto,
+}
+
+impl InternalState {
+    pub fn to_ready_check_dto(&self) -> Option<ReadyCheckDto> {
+        let rc = self.ready_check.as_ref()?;
+        let total_ms = (rc.timer * 1000.0).round() as i64;
+        let elapsed = (now_epoch_ms() - self.ready_check_observed_at_ms).max(0);
+        let remaining = (total_ms - elapsed).max(0);
+        Some(ReadyCheckDto {
+            state: rc.state.clone(),
+            player_response: rc.player_response.clone(),
+            timer_seconds: rc.timer,
+            time_remaining_ms: remaining,
+        })
+    }
+
+    pub fn to_champ_select_dto(&self) -> Option<ChampSelectDto> {
+        let raw = self.champ_select_raw.as_ref()?;
+        let elapsed = (now_epoch_ms() - self.champ_select_observed_at_ms).max(0);
+        let mut adjusted = raw.clone();
+        if adjusted.timer.adjusted_time_left_in_phase > 0 {
+            adjusted.timer.adjusted_time_left_in_phase =
+                (adjusted.timer.adjusted_time_left_in_phase - elapsed).max(0);
+        }
+        Some(normalize_champ_select(&adjusted, now_epoch_ms()))
+    }
+
+    pub fn to_snapshot_dto(&self) -> StateSnapshotDto {
+        StateSnapshotDto {
+            lcu_connected: self.lcu_connected,
+            gameflow_phase: if self.gameflow_phase.is_empty() {
+                "None".to_string()
+            } else {
+                self.gameflow_phase.clone()
+            },
+            ready_check: self.to_ready_check_dto(),
+            champ_select: self.to_champ_select_dto(),
+            rune_pages: self.rune_pages_raw.iter().map(RunePageDto::from).collect(),
+            current_rune_page_id: self.current_rune_page_id,
+            owned_page_count: self.owned_page_count,
+            max_rune_page_count: if self.max_rune_page_count == 0 {
+                20
+            } else {
+                self.max_rune_page_count
+            },
+            pickable_champion_ids: self.pickable_champion_ids.clone(),
+            bannable_champion_ids: self.bannable_champion_ids.clone(),
+        }
+    }
+}
+
+pub struct AppBridge {
+    pub state: Arc<RwLock<InternalState>>,
+    pub http_client: Arc<RwLock<Option<LcuHttpClient>>>,
+    pub mock_state: Option<Arc<Mutex<MockLcuState>>>,
+    pub events_tx: broadcast::Sender<ServerEvent>,
+}
+
+impl AppBridge {
+    pub fn new(mock_mode: bool) -> Arc<Self> {
+        let (events_tx, _) = broadcast::channel(128);
+        let mock_state = if mock_mode {
+            Some(Arc::new(Mutex::new(MockLcuState::new())))
+        } else {
+            None
+        };
+
+        let bridge = Arc::new(Self {
+            state: Arc::new(RwLock::new(InternalState {
+                gameflow_phase: "None".to_string(),
+                max_rune_page_count: 20,
+                ..Default::default()
+            })),
+            http_client: Arc::new(RwLock::new(None)),
+            mock_state,
+            events_tx,
+        });
+
+        bridge
+    }
+
+    pub fn is_mock_mode(&self) -> bool {
+        self.mock_state.is_some()
+    }
+
+    pub async fn snapshot(&self) -> StateSnapshotDto {
+        self.state.read().await.to_snapshot_dto()
+    }
+
+    pub async fn perks_metadata(&self) -> PerksMetadataDto {
+        self.state.read().await.perks_metadata.clone()
+    }
+
+    pub fn emit_event(&self, event_type: &str, payload: Value) {
+        let _ = self.events_tx.send(ServerEvent {
+            event_type: event_type.to_string(),
+            server_time_ms: now_epoch_ms(),
+            payload,
+        });
+    }
+
+    pub async fn broadcast_snapshot(&self) {
+        let snap = self.snapshot().await;
+        if let Ok(val) = serde_json::to_value(snap) {
+            self.emit_event("STATE_SNAPSHOT", val);
+        }
+    }
+
+    async fn check_write_allowed(&self) -> Result<Option<LcuHttpClient>, ActionError> {
+        let st = self.state.read().await;
+        if !st.lcu_connected {
+            return Err(ActionError::disconnected());
+        }
+        if is_write_locked(&st.gameflow_phase) {
+            return Err(ActionError::conflict(
+                "IN_GAME_LOCKED",
+                format!(
+                    "Actions are disabled during phase '{}'",
+                    st.gameflow_phase
+                ),
+            ));
+        }
+        drop(st);
+
+        if self.mock_state.is_some() {
+            return Ok(None);
+        }
+
+        let client = self
+            .http_client
+            .read()
+            .await
+            .clone()
+            .ok_or_else(ActionError::disconnected)?;
+        Ok(Some(client))
+    }
+
+    pub async fn action_ready_check(&self, decision: &str) -> Result<(), ActionError> {
+        let client_opt = self.check_write_allowed().await?;
+
+        {
+            let st = self.state.read().await;
+            if st.gameflow_phase != "ReadyCheck" {
+                return Err(ActionError::conflict(
+                    "NOT_YOUR_TURN",
+                    "Not currently in ReadyCheck phase",
+                ));
+            }
+            if let Some(rc) = &st.ready_check {
+                if rc.player_response != "None" && !rc.player_response.is_empty() {
+                    return Err(ActionError::conflict(
+                        "NOT_YOUR_TURN",
+                        "Ready check response already submitted",
+                    ));
+                }
+            }
+        }
+
+        let accept = match decision {
+            "accept" => true,
+            "decline" => false,
+            _ => {
+                return Err(ActionError::bad_request(
+                    "INVALID_REQUEST",
+                    "decision must be 'accept' or 'decline'",
+                ))
+            }
+        };
+
+        if let Some(mock) = &self.mock_state {
+            let mut m = mock.lock().await;
+            m.handle_ready_check(accept);
+            drop(m);
+            self.sync_from_mock().await;
+            return Ok(());
+        }
+
+        let client = client_opt.ok_or_else(ActionError::disconnected)?;
+        if accept {
+            client.ready_check_accept().await.map_err(ActionError::from_lcu)
+        } else {
+            client
+                .ready_check_decline()
+                .await
+                .map_err(ActionError::from_lcu)
+        }
+    }
+
+    pub async fn action_hover(&self, champion_id: i64) -> Result<(), ActionError> {
+        if champion_id <= 0 {
+            return Err(ActionError::bad_request(
+                "INVALID_ACTION",
+                "championId must be positive",
+            ));
+        }
+
+        let client_opt = self.check_write_allowed().await?;
+        let action_id = {
+            let st = self.state.read().await;
+            if st.gameflow_phase != "ChampSelect" {
+                return Err(ActionError::conflict(
+                    "NOT_YOUR_TURN",
+                    "Not currently in ChampSelect",
+                ));
+            }
+            let session = st.champ_select_raw.as_ref().ok_or_else(|| {
+                ActionError::conflict("NOT_YOUR_TURN", "No active champ select session")
+            })?;
+            let action = resolve_local_player_action(session).ok_or_else(|| {
+                ActionError::conflict("NOT_YOUR_TURN", "No pending action for local player")
+            })?;
+            action.action_id
+        };
+
+        if let Some(mock) = &self.mock_state {
+            let mut m = mock.lock().await;
+            m.handle_hover(action_id, champion_id)?;
+            drop(m);
+            self.sync_from_mock().await;
+            return Ok(());
+        }
+
+        let client = client_opt.ok_or_else(ActionError::disconnected)?;
+        client
+            .patch_champ_select_action(action_id, champion_id, false)
+            .await
+            .map_err(ActionError::from_lcu)
+    }
+
+    pub async fn action_lock(
+        &self,
+        champion_id: i64,
+        action_type: &str,
+    ) -> Result<(), ActionError> {
+        if action_type != "ban" && action_type != "pick" {
+            return Err(ActionError::bad_request(
+                "INVALID_REQUEST",
+                "actionType must be 'ban' or 'pick'",
+            ));
+        }
+
+        let client_opt = self.check_write_allowed().await?;
+        let action_id = {
+            let st = self.state.read().await;
+            if st.gameflow_phase != "ChampSelect" {
+                return Err(ActionError::conflict(
+                    "NOT_YOUR_TURN",
+                    "Not currently in ChampSelect",
+                ));
+            }
+            let session = st.champ_select_raw.as_ref().ok_or_else(|| {
+                ActionError::conflict("NOT_YOUR_TURN", "No active champ select session")
+            })?;
+            validate_lock_action(session, champion_id, action_type).map_err(|(code, msg)| {
+                if code == "NOT_YOUR_TURN" {
+                    ActionError::conflict(code, msg)
+                } else {
+                    ActionError::bad_request(code, msg)
+                }
+            })?
+        };
+
+        if let Some(mock) = &self.mock_state {
+            let mut m = mock.lock().await;
+            m.handle_lock(action_id, champion_id)?;
+            drop(m);
+            self.sync_from_mock().await;
+            return Ok(());
+        }
+
+        let client = client_opt.ok_or_else(ActionError::disconnected)?;
+        client
+            .patch_champ_select_action(action_id, champion_id, true)
+            .await
+            .map_err(ActionError::from_lcu)
+    }
+
+    pub async fn action_spells(&self, spell1_id: i64, spell2_id: i64) -> Result<(), ActionError> {
+        let client_opt = self.check_write_allowed().await?;
+
+        let (final1, final2) = {
+            let st = self.state.read().await;
+            if st.gameflow_phase != "ChampSelect" {
+                return Err(ActionError::conflict(
+                    "NOT_YOUR_TURN",
+                    "Summoner spells can only be changed in ChampSelect",
+                ));
+            }
+            let cs = st.to_champ_select_dto().ok_or_else(|| {
+                ActionError::conflict("NOT_YOUR_TURN", "No active champ select session")
+            })?;
+            let sel = cs.my_selection.unwrap_or(crate::domain::champ_select::MySelectionDto {
+                spell1_id: 4,
+                spell2_id: 14,
+                champion_id: 0,
+                smite_locked: false,
+            });
+            normalize_spell_selection(
+                sel.spell1_id,
+                sel.spell2_id,
+                spell1_id,
+                spell2_id,
+                sel.smite_locked,
+            )
+            .map_err(|(code, msg)| ActionError::bad_request(code, msg))?
+        };
+
+        if let Some(mock) = &self.mock_state {
+            let mut m = mock.lock().await;
+            m.handle_spells(final1, final2);
+            drop(m);
+            self.sync_from_mock().await;
+            return Ok(());
+        }
+
+        let client = client_opt.ok_or_else(ActionError::disconnected)?;
+        client
+            .patch_my_selection_spells(final1, final2)
+            .await
+            .map_err(ActionError::from_lcu)
+    }
+
+    pub async fn action_swap(
+        &self,
+        kind: &str,
+        id: i64,
+        decision: &str,
+    ) -> Result<(), ActionError> {
+        let client_opt = self.check_write_allowed().await?;
+        let accept = match decision {
+            "accept" => true,
+            "decline" => false,
+            _ => {
+                return Err(ActionError::bad_request(
+                    "INVALID_REQUEST",
+                    "decision must be 'accept' or 'decline'",
+                ))
+            }
+        };
+
+        if kind != "pickOrder" && kind != "trade" {
+            return Err(ActionError::bad_request(
+                "INVALID_REQUEST",
+                "kind must be 'pickOrder' or 'trade'",
+            ));
+        }
+
+        if let Some(mock) = &self.mock_state {
+            let mut m = mock.lock().await;
+            m.handle_swap(kind, id, accept)?;
+            drop(m);
+            self.sync_from_mock().await;
+            return Ok(());
+        }
+
+        let client = client_opt.ok_or_else(ActionError::disconnected)?;
+        if kind == "pickOrder" {
+            client
+                .respond_pick_order_swap(id, accept)
+                .await
+                .map_err(ActionError::from_lcu)
+        } else {
+            client
+                .respond_trade(id, accept)
+                .await
+                .map_err(ActionError::from_lcu)
+        }
+    }
+
+    pub async fn action_bench_swap(&self, champion_id: i64) -> Result<(), ActionError> {
+        let client_opt = self.check_write_allowed().await?;
+        {
+            let st = self.state.read().await;
+            let Some(cs) = &st.champ_select_raw else {
+                return Err(ActionError::conflict(
+                    "NOT_YOUR_TURN",
+                    "Not in ChampSelect",
+                ));
+            };
+            if !cs.bench_enabled {
+                return Err(ActionError::bad_request(
+                    "INVALID_ACTION",
+                    "ARAM bench is not enabled in this mode",
+                ));
+            }
+        }
+
+        if let Some(mock) = &self.mock_state {
+            let mut m = mock.lock().await;
+            m.handle_bench_swap(champion_id)?;
+            drop(m);
+            self.sync_from_mock().await;
+            return Ok(());
+        }
+
+        let client = client_opt.ok_or_else(ActionError::disconnected)?;
+        client
+            .bench_swap(champion_id)
+            .await
+            .map_err(ActionError::from_lcu)
+    }
+
+    pub async fn action_select_rune_page(&self, page_id: i64) -> Result<(), ActionError> {
+        let client_opt = self.check_write_allowed().await?;
+
+        if let Some(mock) = &self.mock_state {
+            let mut m = mock.lock().await;
+            m.handle_select_rune_page(page_id)?;
+            drop(m);
+            self.sync_from_mock().await;
+            return Ok(());
+        }
+
+        let client = client_opt.ok_or_else(ActionError::disconnected)?;
+        client
+            .select_rune_page(page_id)
+            .await
+            .map_err(ActionError::from_lcu)
+    }
+
+    pub async fn action_apply_rune_page(
+        &self,
+        input: ApplyRunePageInput,
+    ) -> Result<i64, ActionError> {
+        let client_opt = self.check_write_allowed().await?;
+
+        let (page_to_delete, metadata_opt) = {
+            let st = self.state.read().await;
+            let meta_opt = if st.perks_metadata.styles.is_empty() {
+                None
+            } else {
+                Some(st.perks_metadata.clone())
+            };
+
+            validate_rune_selection(
+                input.primary_style_id,
+                input.sub_style_id,
+                &input.selected_perk_ids,
+                meta_opt.as_ref(),
+            )
+            .map_err(|msg| ActionError::bad_request("INVALID_RUNES", msg))?;
+
+            let delete_id = choose_page_to_delete(
+                &st.rune_pages_raw,
+                input.target_page_id,
+                st.owned_page_count,
+                st.can_add_custom_page,
+            )
+            .map_err(|msg| ActionError::bad_request("INVALID_RUNES", msg))?;
+
+            (delete_id, meta_opt)
+        };
+        let _ = metadata_opt;
+
+        if let Some(mock) = &self.mock_state {
+            let mut m = mock.lock().await;
+            let new_id = m.handle_apply_rune_page(
+                page_to_delete,
+                &input.name,
+                input.primary_style_id,
+                input.sub_style_id,
+                &input.selected_perk_ids,
+            );
+            drop(m);
+            self.sync_from_mock().await;
+            return Ok(new_id);
+        }
+
+        let client = client_opt.ok_or_else(ActionError::disconnected)?;
+
+        // Refresh inventory right before delete+recreate to guarantee accurate capacity
+        if let Ok(inv) = client.get_perks_inventory().await {
+            let mut st = self.state.write().await;
+            st.owned_page_count = inv.owned_page_count;
+            st.can_add_custom_page = inv.can_add_custom_page;
+        }
+
+        if let Some(del_id) = page_to_delete {
+            client
+                .delete_rune_page(del_id)
+                .await
+                .map_err(ActionError::from_lcu)?;
+        }
+
+        let created = client
+            .create_rune_page(
+                &input.name,
+                input.primary_style_id,
+                input.sub_style_id,
+                &input.selected_perk_ids,
+                true,
+            )
+            .await
+            .map_err(ActionError::from_lcu)?;
+
+        // Refresh pages and broadcast RUNES_UPDATE immediately
+        if let Ok(pages) = client.get_rune_pages().await {
+            let mut st = self.state.write().await;
+            st.rune_pages_raw = pages;
+            st.current_rune_page_id = Some(created.id);
+            let update = RunesUpdateDto {
+                rune_pages: st.rune_pages_raw.iter().map(RunePageDto::from).collect(),
+                current_rune_page_id: st.current_rune_page_id,
+                owned_page_count: st.owned_page_count,
+                max_rune_page_count: st.max_rune_page_count,
+            };
+            drop(st);
+            if let Ok(val) = serde_json::to_value(update) {
+                self.emit_event("RUNES_UPDATE", val);
+            }
+        }
+
+        Ok(created.id)
+    }
+
+    pub async fn sync_from_mock(&self) {
+        let Some(mock) = &self.mock_state else {
+            return;
+        };
+        let m = mock.lock().await;
+        let now = now_epoch_ms();
+        let mut st = self.state.write().await;
+        st.lcu_connected = true;
+        st.gameflow_phase = m.gameflow_phase.clone();
+        st.ready_check = m.ready_check.clone();
+        st.ready_check_observed_at_ms = now;
+        st.champ_select_raw = m.champ_select.clone();
+        st.champ_select_observed_at_ms = now;
+        st.rune_pages_raw = m.rune_pages.clone();
+        st.current_rune_page_id = m.current_rune_page_id;
+        st.owned_page_count = 5;
+        st.can_add_custom_page = true;
+        st.max_rune_page_count = 20;
+        st.pickable_champion_ids = m.pickable_champion_ids.clone();
+        st.bannable_champion_ids = m.bannable_champion_ids.clone();
+        st.perks_metadata = m.perks_metadata.clone();
+        drop(m);
+        drop(st);
+        self.broadcast_snapshot().await;
+    }
+
+    pub async fn mock_advance_phase(&self, phase: &str) -> Result<(), String> {
+        let Some(mock) = &self.mock_state else {
+            return Err("Not running in --mock-lcu mode".to_string());
+        };
+        {
+            let mut m = mock.lock().await;
+            m.set_phase(phase)?;
+        }
+        self.sync_from_mock().await;
+        Ok(())
+    }
+}
+
+pub fn spawn_lcu_bridge(
+    bridge: Arc<AppBridge>,
+    mut creds_rx: watch::Receiver<Option<LcuCredentials>>,
+    on_state_changed: Arc<dyn Fn() + Send + Sync>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        if bridge.is_mock_mode() {
+            bridge.sync_from_mock().await;
+            on_state_changed();
+            return;
+        }
+
+        loop {
+            let creds = creds_rx.borrow().clone();
+            if let Some(c) = creds {
+                match LcuHttpClient::from_credentials(&c) {
+                    Ok(client) => {
+                        {
+                            *bridge.http_client.write().await = Some(client.clone());
+                        }
+                        hydrate_snapshot(&bridge, &client).await;
+                        on_state_changed();
+
+                        let (ev_tx, mut ev_rx) = mpsc::channel::<LcuWsEvent>(64);
+                        let ws_creds = c.clone();
+                        let ws_handle = tokio::spawn(async move {
+                            let _ = run_lcu_ws_session(&ws_creds, ev_tx).await;
+                        });
+
+                        loop {
+                            tokio::select! {
+                                Some(ev) = ev_rx.recv() => {
+                                    handle_lcu_ws_event(&bridge, &client, ev).await;
+                                    on_state_changed();
+                                }
+                                Ok(()) = creds_rx.changed() => {
+                                    let latest = creds_rx.borrow().clone();
+                                    if latest.as_ref() != Some(&c) {
+                                        break;
+                                    }
+                                }
+                                _ = tokio::time::sleep(Duration::from_secs(1)) => {
+                                    if ws_handle.is_finished() {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+
+                        ws_handle.abort();
+                    }
+                    Err(e) => {
+                        log::error!("Failed to initialize LCU HTTP client: {e}");
+                    }
+                }
+            } else {
+                let mut st = bridge.state.write().await;
+                if st.lcu_connected {
+                    st.lcu_connected = false;
+                    st.gameflow_phase = "None".to_string();
+                    st.ready_check = None;
+                    st.champ_select_raw = None;
+                    drop(st);
+                    *bridge.http_client.write().await = None;
+                    bridge.broadcast_snapshot().await;
+                    on_state_changed();
+                }
+            }
+
+            tokio::select! {
+                _ = creds_rx.changed() => {}
+                _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+            }
+        }
+    })
+}
+
+async fn hydrate_snapshot(bridge: &Arc<AppBridge>, client: &LcuHttpClient) {
+    let phase = client
+        .get_gameflow_phase()
+        .await
+        .unwrap_or_else(|_| "None".to_string());
+    let ready_check = client.get_ready_check().await.ok();
+    let champ_select = if phase == "ChampSelect" {
+        client.get_champ_select_session().await.ok()
+    } else {
+        None
+    };
+    let pickable = if phase == "ChampSelect" {
+        client.get_pickable_champion_ids().await.unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let bannable = if phase == "ChampSelect" {
+        client.get_bannable_champion_ids().await.unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let rune_pages = client.get_rune_pages().await.unwrap_or_default();
+    let current_page = client.get_current_rune_page().await.ok().map(|p| p.id);
+    let inv = client.get_perks_inventory().await.ok();
+    let styles = client.get_perk_styles().await.unwrap_or_default();
+    let perks = client.get_perks().await.unwrap_or_default();
+
+    let now = now_epoch_ms();
+    let mut st = bridge.state.write().await;
+    st.lcu_connected = true;
+    st.gameflow_phase = phase;
+    st.ready_check = ready_check;
+    st.ready_check_observed_at_ms = now;
+    st.champ_select_raw = champ_select;
+    st.champ_select_observed_at_ms = now;
+    st.rune_pages_raw = rune_pages;
+    st.current_rune_page_id = current_page;
+    if let Some(i) = inv {
+        st.owned_page_count = i.owned_page_count;
+        st.can_add_custom_page = i.can_add_custom_page;
+    }
+    st.pickable_champion_ids = pickable;
+    st.bannable_champion_ids = bannable;
+    if !styles.is_empty() {
+        st.perks_metadata = build_perks_metadata("live".to_string(), &styles, &perks);
+    }
+    drop(st);
+
+    bridge.broadcast_snapshot().await;
+}
+
+async fn handle_lcu_ws_event(
+    bridge: &Arc<AppBridge>,
+    client: &LcuHttpClient,
+    ev: LcuWsEvent,
+) {
+    match ev {
+        LcuWsEvent::GameflowPhase(new_phase) => {
+            let mut entered_champ_select = false;
+            {
+                let mut st = bridge.state.write().await;
+                let prev = st.gameflow_phase.clone();
+                st.gameflow_phase = new_phase.clone();
+                if new_phase != "ReadyCheck" {
+                    st.ready_check = None;
+                }
+                if new_phase != "ChampSelect" {
+                    st.champ_select_raw = None;
+                } else if prev != "ChampSelect" {
+                    entered_champ_select = true;
+                }
+            }
+            if entered_champ_select {
+                let pickable = client.get_pickable_champion_ids().await.unwrap_or_default();
+                let bannable = client.get_bannable_champion_ids().await.unwrap_or_default();
+                let sess = client.get_champ_select_session().await.ok();
+                let mut st = bridge.state.write().await;
+                st.pickable_champion_ids = pickable;
+                st.bannable_champion_ids = bannable;
+                if let Some(s) = sess {
+                    st.champ_select_raw = Some(s);
+                    st.champ_select_observed_at_ms = now_epoch_ms();
+                }
+            }
+            bridge.broadcast_snapshot().await;
+        }
+        LcuWsEvent::ReadyCheck(rc_opt) => {
+            let dto_opt = {
+                let mut st = bridge.state.write().await;
+                st.ready_check = rc_opt;
+                st.ready_check_observed_at_ms = now_epoch_ms();
+                st.to_ready_check_dto()
+            };
+            if let Ok(val) = serde_json::to_value(dto_opt) {
+                bridge.emit_event("READY_CHECK_UPDATE", val);
+            }
+        }
+        LcuWsEvent::ChampSelectSession(sess_opt) => {
+            let dto_opt = {
+                let mut st = bridge.state.write().await;
+                st.champ_select_raw = sess_opt;
+                st.champ_select_observed_at_ms = now_epoch_ms();
+                st.to_champ_select_dto()
+            };
+            if let Ok(val) = serde_json::to_value(dto_opt) {
+                bridge.emit_event("CHAMP_SELECT_UPDATE", val);
+            }
+        }
+        LcuWsEvent::RunePages(pages) => {
+            let update = {
+                let mut st = bridge.state.write().await;
+                st.rune_pages_raw = pages;
+                RunesUpdateDto {
+                    rune_pages: st.rune_pages_raw.iter().map(RunePageDto::from).collect(),
+                    current_rune_page_id: st.current_rune_page_id,
+                    owned_page_count: st.owned_page_count,
+                    max_rune_page_count: st.max_rune_page_count,
+                }
+            };
+            if let Ok(val) = serde_json::to_value(update) {
+                bridge.emit_event("RUNES_UPDATE", val);
+            }
+        }
+        LcuWsEvent::CurrentRunePage(page_opt) => {
+            let update = {
+                let mut st = bridge.state.write().await;
+                st.current_rune_page_id = page_opt.map(|p| p.id);
+                RunesUpdateDto {
+                    rune_pages: st.rune_pages_raw.iter().map(RunePageDto::from).collect(),
+                    current_rune_page_id: st.current_rune_page_id,
+                    owned_page_count: st.owned_page_count,
+                    max_rune_page_count: st.max_rune_page_count,
+                }
+            };
+            if let Ok(val) = serde_json::to_value(update) {
+                bridge.emit_event("RUNES_UPDATE", val);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn safety_gate_locks_during_game_phases() {
+        assert!(!is_write_locked("None"));
+        assert!(!is_write_locked("Lobby"));
+        assert!(!is_write_locked("Matchmaking"));
+        assert!(!is_write_locked("ReadyCheck"));
+        assert!(!is_write_locked("ChampSelect"));
+        assert!(is_write_locked("GameStart"));
+        assert!(is_write_locked("Loading"));
+        assert!(is_write_locked("InProgress"));
+        assert!(is_write_locked("Reconnect"));
+    }
+
+    #[tokio::test]
+    async fn mock_bridge_enforces_in_progress_409() {
+        let bridge = AppBridge::new(true);
+        bridge.sync_from_mock().await;
+        bridge.mock_advance_phase("InProgress").await.unwrap();
+
+        let err = bridge.action_hover(157).await.unwrap_err();
+        assert_eq!(err.status, 409);
+        assert_eq!(err.code, "IN_GAME_LOCKED");
+
+        let err2 = bridge.action_ready_check("accept").await.unwrap_err();
+        assert_eq!(err2.status, 409);
+        assert_eq!(err2.code, "IN_GAME_LOCKED");
+    }
+}
