@@ -1,0 +1,97 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  desktop:
+    name: Desktop (Tauri + Rust)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
+      - name: Install pnpm
+        shell: pwsh
+        run: npm install -g pnpm@10
+
+      - name: Set up Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Ensure NASM is available
+        shell: pwsh
+        run: |
+          if (-not (Get-Command nasm -ErrorAction SilentlyContinue)) {
+            choco install nasm -y
+            "$env:ProgramFiles\NASM" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: Build desktop frontend
+        working-directory: desktop
+        shell: pwsh
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Run desktop Rust tests
+        working-directory: desktop/src-tauri
+        shell: pwsh
+        run: cargo test --locked
+
+      - name: Anti-cheat static safety audit
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem -Path desktop/src-tauri/src, desktop/src, android/app/src -Recurse -Include *.rs,*.ts,*.tsx,*.kt
+          $hits = $files | Select-String -Pattern "OpenProcess|ReadProcessMemory|WriteProcessMemory|CreateRemoteThread|SendInput|wmic|SetWindowsHookEx"
+          if ($hits) {
+            $hits | Format-Table
+            throw "Forbidden Win32/automation API detected!"
+          }
+
+  android:
+    name: Android (Kotlin + Compose)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          fi
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: "9.4.1"
+
+      - name: Run unit tests & build Debug APK
+        working-directory: android
+        run: gradle testDebugUnitTest assembleDebug --no-daemon
+
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 14

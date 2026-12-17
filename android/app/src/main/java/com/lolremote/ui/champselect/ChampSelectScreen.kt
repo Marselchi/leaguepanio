@@ -1,0 +1,583 @@
+package com.lolremote.ui.champselect
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import com.lolremote.data.assets.ChampionSummary
+import com.lolremote.data.assets.DataDragonRepository
+import com.lolremote.data.protocol.ChampSelectDto
+import com.lolremote.data.protocol.RunePageDto
+import com.lolremote.data.protocol.TeamMemberDto
+import com.lolremote.ui.spells.SummonerSpellSheet
+import com.lolremote.ui.theme.ArcaneBlue
+import com.lolremote.ui.theme.CrimsonRed
+import com.lolremote.ui.theme.EmeraldGreen
+import com.lolremote.ui.theme.HextechGold
+import kotlinx.coroutines.delay
+import kotlin.math.ceil
+import kotlin.math.max
+
+private enum class ChampFilter(val label: String, val tag: String?) {
+    ALL("All", null),
+    OWNED("Owned", null),
+    FIGHTER("Top/Fighter", "Fighter"),
+    JUNGLE("Assassins", "Assassin"),
+    MAGE("Mid/Mage", "Mage"),
+    MARKSMAN("Bot/ADC", "Marksman"),
+    SUPPORT("Support", "Support")
+}
+
+@Composable
+fun ChampSelectScreen(
+    champSelect: ChampSelectDto,
+    champions: List<ChampionSummary>,
+    spells: List<com.lolremote.data.assets.SummonerSpellSummary>,
+    pickableIds: List<Int>,
+    bannableIds: List<Int>,
+    runePages: List<RunePageDto>,
+    currentRunePageId: Long?,
+    clockOffsetMs: Long,
+    ddragon: DataDragonRepository,
+    lastError: String?,
+    busy: Boolean,
+    onHoverChampion: (Int) -> Unit,
+    onLockChampion: (Int, String) -> Unit,
+    onUpdateSpells: (Int, Int) -> Unit,
+    onRespondSwap: (String, Long, String) -> Unit,
+    onBenchSwap: (Int) -> Unit,
+    onOpenRunes: () -> Unit,
+    onDismissError: () -> Unit
+) {
+    val haptics = LocalHapticFeedback.current
+    var searchQuery by remember { mutableStateOf("") }
+    var activeFilter by remember { mutableStateOf(ChampFilter.ALL) }
+    var draftBoardExpanded by remember { mutableStateOf(true) }
+    var showSpellSheet by remember { mutableStateOf(false) }
+
+    val localAction = champSelect.localPlayerAction
+    val isMyTurn = localAction != null && localAction.isInProgress && !localAction.completed
+    val isBanTurn = localAction?.type.equals("ban", ignoreCase = true) && isMyTurn
+
+    var selectedChampId by remember(localAction?.actionId, localAction?.championId) {
+        mutableIntStateOf(localAction?.championId ?: 0)
+    }
+
+    // Haptic buzz when turn starts
+    LaunchedEffect(localAction?.actionId, isMyTurn) {
+        if (isMyTurn) {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        }
+    }
+
+    // Live countdown synced via serverTimeMs offset
+    var remainingMs by remember(champSelect.phaseEndTimeMs) {
+        mutableLongStateOf(
+            max(0L, champSelect.phaseEndTimeMs - (System.currentTimeMillis() + clockOffsetMs))
+        )
+    }
+    LaunchedEffect(champSelect.phaseEndTimeMs, clockOffsetMs) {
+        while (true) {
+            val serverNow = System.currentTimeMillis() + clockOffsetMs
+            remainingMs = max(0L, champSelect.phaseEndTimeMs - serverNow)
+            if (remainingMs == 0L) break
+            delay(250L)
+        }
+    }
+
+    val unavailableIds = remember(champSelect) {
+        if (champSelect.allowDuplicatePicks) {
+            emptySet()
+        } else {
+            buildSet {
+                addAll(champSelect.myTeamBans.filter { it > 0 })
+                addAll(champSelect.theirTeamBans.filter { it > 0 })
+                champSelect.myTeam.forEach { if (it.championId > 0) add(it.championId) }
+                champSelect.theirTeam.forEach { if (it.championId > 0) add(it.championId) }
+            }
+        }
+    }
+
+    val pickableSet = remember(pickableIds) { pickableIds.toSet() }
+    val bannableSet = remember(bannableIds) { bannableIds.toSet() }
+
+    val filteredChamps = remember(champions, searchQuery, activeFilter, isBanTurn, pickableSet, bannableSet) {
+        val allowedSet = if (isBanTurn) bannableSet else pickableSet
+        champions.filter { champ ->
+            val matchesSearch = searchQuery.isBlank() ||
+                champ.name.contains(searchQuery.trim(), ignoreCase = true)
+            val matchesOwned = when {
+                activeFilter == ChampFilter.OWNED && pickableSet.isNotEmpty() -> champ.id in pickableSet
+                allowedSet.isNotEmpty() -> champ.id in allowedSet
+                else -> true
+            }
+            val matchesTag = activeFilter.tag == null || champ.tags.contains(activeFilter.tag)
+            matchesSearch && matchesOwned && matchesTag
+        }
+    }
+
+    val selectedChamp = champions.firstOrNull { it.id == selectedChampId }
+    val activeRunePage = runePages.firstOrNull { it.id == currentRunePageId }
+        ?: runePages.firstOrNull { it.isActive }
+    val mySpells = champSelect.mySelection
+
+    Scaffold(
+        bottomBar = {
+            Surface(tonalElevation = 6.dp) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (isMyTurn && selectedChamp != null) {
+                        Button(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onLockChampion(
+                                    selectedChamp.id,
+                                    if (isBanTurn) "ban" else "pick"
+                                )
+                            },
+                            enabled = !busy && selectedChamp.id !in unavailableIds,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isBanTurn) CrimsonRed else EmeraldGreen,
+                                contentColor = Color.Black
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                        ) {
+                            Text(
+                                text = if (isBanTurn) {
+                                    "BAN ${selectedChamp.name.uppercase()}"
+                                } else {
+                                    "LOCK IN ${selectedChamp.name.uppercase()}"
+                                },
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            onClick = { showSpellSheet = true },
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.height(44.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                AsyncImage(
+                                    model = ddragon.spellIconUrl(mySpells?.spell1Id ?: 4),
+                                    contentDescription = "Spell D",
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                )
+                                AsyncImage(
+                                    model = ddragon.spellIconUrl(mySpells?.spell2Id ?: 14),
+                                    contentDescription = "Spell F",
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(RoundedCornerShape(6.dp))
+                                )
+                                Text("Spells", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+
+                        Surface(
+                            onClick = onOpenRunes,
+                            shape = RoundedCornerShape(8.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(44.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = activeRunePage?.name ?: "Runes",
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    style = MaterialTheme.typography.labelLarge
+                                )
+                                Text(
+                                    text = "Edit",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = HextechGold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(padding)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Top Phase & Countdown Header
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = if (isMyTurn) ArcaneBlue.copy(alpha = 0.22f) else MaterialTheme.colorScheme.surface,
+                border = BorderStroke(
+                    width = if (isMyTurn) 1.5.dp else 1.dp,
+                    color = if (isMyTurn) ArcaneBlue else MaterialTheme.colorScheme.outlineVariant
+                )
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = if (isMyTurn) {
+                                if (isBanTurn) "YOUR TURN TO BAN" else "YOUR TURN TO PICK"
+                            } else {
+                                champSelect.phaseName.ifBlank { "CHAMP SELECT" }
+                            },
+                            fontWeight = FontWeight.Bold,
+                            color = if (isMyTurn) HextechGold else MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Phase: ${champSelect.phaseName}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Text(
+                        text = "${ceil(remainingMs / 1000.0).toInt()}s",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = if (remainingMs <= 7000L) CrimsonRed else HextechGold
+                    )
+                }
+            }
+
+            if (lastError != null) {
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer
+                    ),
+                    modifier = Modifier.clickable { onDismissError() }
+                ) {
+                    Text(
+                        text = lastError,
+                        modifier = Modifier.padding(10.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                }
+            }
+
+            // Incoming Trade / Pick-Order Swap Banner
+            champSelect.incomingSwap?.let { swap ->
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "${swap.requesterLabel} requests ${
+                                if (swap.kind == "pickOrder") "Pick Order Swap" else "Champion Trade"
+                            }",
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Button(
+                                onClick = { onRespondSwap(swap.kind, swap.id, "accept") },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text("Accept", style = MaterialTheme.typography.labelSmall)
+                            }
+                            OutlinedButton(
+                                onClick = { onRespondSwap(swap.kind, swap.id, "decline") },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                            ) {
+                                Text("Decline", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Bans Bar
+            if (champSelect.myTeamBans.isNotEmpty() || champSelect.theirTeamBans.isNotEmpty()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    BansRow("Ally Bans", champSelect.myTeamBans, ddragon)
+                    BansRow("Enemy Bans", champSelect.theirTeamBans, ddragon)
+                }
+            }
+
+            // Collapsible 5v5 Draft Board (Strictly Anonymized Ally 1..5 / Enemy 1..5)
+            Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.surface
+            ) {
+                Column(modifier = Modifier.padding(8.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { draftBoardExpanded = !draftBoardExpanded },
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Teams (${champSelect.myTeam.size}v${champSelect.theirTeam.size})",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Icon(
+                            imageVector = if (draftBoardExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                            contentDescription = null
+                        )
+                    }
+                    if (draftBoardExpanded) {
+                        Spacer(Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            TeamColumn(
+                                members = champSelect.myTeam,
+                                ddragon = ddragon,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TeamColumn(
+                                members = champSelect.theirTeam,
+                                ddragon = ddragon,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+
+            // ARAM Bench Strip
+            if (champSelect.benchEnabled && champSelect.benchChampionIds.isNotEmpty()) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(champSelect.benchChampionIds) { champId ->
+                        AsyncImage(
+                            model = ddragon.championIconUrl(champId),
+                            contentDescription = "Bench $champId",
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .border(1.dp, HextechGold, RoundedCornerShape(8.dp))
+                                .clickable { onBenchSwap(champId) }
+                        )
+                    }
+                }
+            }
+
+            // Search & Filter Chips
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text("Search champion...") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(ChampFilter.entries) { filter ->
+                    FilterChip(
+                        selected = activeFilter == filter,
+                        onClick = { activeFilter = filter },
+                        label = { Text(filter.label) }
+                    )
+                }
+            }
+
+            // Champion Grid
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(5),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.weight(1f)
+            ) {
+                items(filteredChamps, key = { it.id }) { champ ->
+                    val isUnavailable = champ.id in unavailableIds
+                    val isSelected = champ.id == selectedChampId
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .alpha(if (isUnavailable) 0.35f else 1f)
+                            .clickable(enabled = !isUnavailable) {
+                                selectedChampId = champ.id
+                                onHoverChampion(champ.id)
+                            }
+                            .padding(2.dp)
+                    ) {
+                        AsyncImage(
+                            model = ddragon.championIconUrl(champ.id),
+                            contentDescription = champ.name,
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .border(
+                                    width = if (isSelected) 2.dp else 1.dp,
+                                    color = if (isSelected) HextechGold else MaterialTheme.colorScheme.outlineVariant,
+                                    shape = RoundedCornerShape(8.dp)
+                                )
+                        )
+                        Text(
+                            text = champ.name,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showSpellSheet) {
+        SummonerSpellSheet(
+            spell1Id = mySpells?.spell1Id ?: 4,
+            spell2Id = mySpells?.spell2Id ?: 14,
+            smiteLocked = mySpells?.smiteLocked == true,
+            isAram = champSelect.benchEnabled,
+            spells = spells,
+            ddragon = ddragon,
+            onSelectSpells = onUpdateSpells,
+            onDismiss = { showSpellSheet = false }
+        )
+    }
+}
+
+@Composable
+private fun BansRow(
+    label: String,
+    banIds: List<Int>,
+    ddragon: DataDragonRepository
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            banIds.filter { it > 0 }.take(5).forEach { id ->
+                AsyncImage(
+                    model = ddragon.championIconUrl(id),
+                    contentDescription = "Ban $id",
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .border(1.dp, CrimsonRed.copy(alpha = 0.7f), RoundedCornerShape(4.dp))
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TeamColumn(
+    members: List<TeamMemberDto>,
+    ddragon: DataDragonRepository,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        members.forEach { m ->
+            val champId = if (m.championId > 0) m.championId else m.championPickIntent
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(
+                        if (m.isLocalPlayer) ArcaneBlue.copy(alpha = 0.18f)
+                        else Color.Transparent
+                    )
+                    .padding(horizontal = 4.dp, vertical = 2.dp)
+            ) {
+                AsyncImage(
+                    model = if (champId > 0) ddragon.championIconUrl(champId) else null,
+                    contentDescription = m.displayName,
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = m.displayName,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (m.isLocalPlayer) FontWeight.Bold else FontWeight.Normal,
+                        maxLines = 1
+                    )
+                    if (m.assignedPosition.isNotBlank()) {
+                        Text(
+                            text = m.assignedPosition.uppercase(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
