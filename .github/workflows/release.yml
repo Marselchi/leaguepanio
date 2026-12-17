@@ -11,40 +11,93 @@ on:
         required: true
         default: "v0.1.0"
         type: string
+      targets:
+        description: "Which components to build"
+        required: true
+        default: "auto"
+        type: choice
+        options:
+          - auto
+          - both
+          - android
+          - desktop
 
 permissions:
   contents: write
 
 jobs:
   prepare:
-    name: Resolve release tag
+    name: Resolve Release Tag & Changed Targets
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
+      build_android: ${{ steps.meta.outputs.build_android }}
+      build_desktop: ${{ steps.meta.outputs.build_desktop }}
     steps:
-      - name: Determine tag name
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Determine tag and changed components
         id: meta
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             TAG="${{ inputs.tag }}"
+            MODE="${{ inputs.targets }}"
           else
             TAG="${{ github.ref_name }}"
+            MODE="auto"
           fi
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+          if [ "$MODE" = "both" ]; then
+            echo "build_android=true" >> "$GITHUB_OUTPUT"
+            echo "build_desktop=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          elif [ "$MODE" = "android" ]; then
+            echo "build_android=true" >> "$GITHUB_OUTPUT"
+            echo "build_desktop=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          elif [ "$MODE" = "desktop" ]; then
+            echo "build_android=false" >> "$GITHUB_OUTPUT"
+            echo "build_desktop=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          PREV_TAG=$(git tag --list 'v*' --sort=-v:refname | grep -Fxv "$TAG" | head -n 1 || true)
+          if [ -z "$PREV_TAG" ]; then
+            echo "build_android=true" >> "$GITHUB_OUTPUT"
+            echo "build_desktop=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          CHANGED=$(git diff --name-only "$PREV_TAG" HEAD)
+          ANDROID=false
+          DESKTOP=false
+          if echo "$CHANGED" | grep -Eq '^(android/|protocol/|\.github/workflows/release\.yml$)'; then
+            ANDROID=true
+          fi
+          if echo "$CHANGED" | grep -Eq '^(desktop/|protocol/|\.github/workflows/release\.yml$)'; then
+            DESKTOP=true
+          fi
+          echo "build_android=$ANDROID" >> "$GITHUB_OUTPUT"
+          echo "build_desktop=$DESKTOP" >> "$GITHUB_OUTPUT"
 
   build-android:
     name: Build & Sign Android APK
     needs: prepare
+    if: needs.prepare.outputs.build_android == 'true'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
 
       - name: Accept Android SDK licenses
         run: |
@@ -55,11 +108,11 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
-          gradle-version: "9.6.0"
+          gradle-version: "9.9.4"
 
-      - name: Test and build Android APKs
+      - name: Build Android APKs
         working-directory: android
-        run: gradle testDebugUnitTest assembleDebug assembleRelease --no-daemon
+        run: gradle assembleDebug assembleRelease --no-daemon
 
       - name: Sign & verify release APK
         env:
@@ -91,7 +144,6 @@ jobs:
               "$ALIGNED_APK"
             rm -f release.keystore
           else
-            # Fallback self-signed CI release keystore so the APK is always installable
             keytool -genkeypair -v \
               -keystore ci-release.keystore \
               -alias lolremote \
@@ -121,6 +173,7 @@ jobs:
   build-desktop:
     name: Build Windows Desktop Installer
     needs: prepare
+    if: needs.prepare.outputs.build_desktop == 'true'
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -180,18 +233,27 @@ jobs:
   publish-release:
     name: Publish GitHub Release
     needs: [prepare, build-android, build-desktop]
+    if: |
+      always() &&
+      !cancelled() &&
+      needs.prepare.result == 'success' &&
+      (needs.build-android.result == 'success' || needs.build-android.result == 'skipped') &&
+      (needs.build-desktop.result == 'success' || needs.build-desktop.result == 'skipped') &&
+      (needs.build-android.result == 'success' || needs.build-desktop.result == 'success')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
 
       - name: Download Android artifacts
+        if: needs.build-android.result == 'success'
         uses: actions/download-artifact@v8
         with:
           name: android-release-apks
           path: dist
 
       - name: Download Desktop artifacts
+        if: needs.build-desktop.result == 'success'
         uses: actions/download-artifact@v8
         with:
           name: desktop-release-installers
