@@ -79,16 +79,17 @@ class MainViewModel @Inject constructor(
         val parsed = runCatching {
             json.decodeFromString<QrPairingPayload>(rawQr.trim())
         }.getOrElse {
-            _pairingStatus.value = "Invalid QR code format"
+            _pairingStatus.value = "Неверный формат QR-кода"
             return
         }
         pair(parsed)
     }
 
     fun pairManual(ip: String, portStr: String, fp: String, code: String) {
-        val port = portStr.toIntOrNull()
-        if (ip.isBlank() || port == null || port !in 1024..65535 || fp.isBlank() || code.isBlank()) {
-            _pairingStatus.value = "Please enter valid IP, Port, Fingerprint, and Pairing Code"
+        val port = portStr.trim().toIntOrNull()
+        val cleanFp = fp.trim().uppercase()
+        if (ip.isBlank() || port == null || port !in 1024..65535 || cleanFp.length != 64 || code.isBlank()) {
+            _pairingStatus.value = "Введите корректные IP, порт, 64-символьный отпечаток TLS и код"
             return
         }
         pair(
@@ -97,7 +98,7 @@ class MainViewModel @Inject constructor(
                 serverId = "",
                 ip = ip.trim(),
                 port = port,
-                fp = fp.trim().uppercase(),
+                fp = cleanFp,
                 code = code.trim()
             )
         )
@@ -106,13 +107,13 @@ class MainViewModel @Inject constructor(
     private fun pair(payload: QrPairingPayload) {
         viewModelScope.launch {
             _actionInFlight.value = true
-            _pairingStatus.value = "Pairing with PC..."
+            _pairingStatus.value = "Подключение к ПК..."
             val result = connectionManager.pairWithPayload(payload)
             _actionInFlight.value = false
             result.onSuccess {
                 _pairingStatus.value = null
             }.onFailure { err ->
-                _pairingStatus.value = err.message ?: "Pairing failed"
+                _pairingStatus.value = err.message ?: "Ошибка сопряжения"
             }
         }
     }
@@ -192,7 +193,7 @@ class MainViewModel @Inject constructor(
             connectionManager.applyRunePage(
                 ApplyRunePageRequest(
                     targetPageId = targetPageId,
-                    name = name.ifBlank { "Mobile Page" },
+                    name = name.ifBlank { "Мобильная страница" },
                     primaryStyleId = primaryStyleId,
                     subStyleId = subStyleId,
                     selectedPerkIds = selectedPerkIds
@@ -212,7 +213,7 @@ class MainViewModel @Inject constructor(
             runePresetStore.savePreset(
                 LocalRunePreset(
                     id = UUID.randomUUID().toString(),
-                    name = name.ifBlank { "Saved Preset" },
+                    name = name.ifBlank { "Сохранённый пресет" },
                     primaryStyleId = primaryStyleId,
                     subStyleId = subStyleId,
                     selectedPerkIds = selectedPerkIds,

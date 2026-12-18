@@ -93,10 +93,10 @@ fun RunesScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Runes & Shards", color = HextechGold) },
+                title = { Text("Руны и осколки", color = HextechGold) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Назад")
                     }
                 }
             )
@@ -111,12 +111,12 @@ fun RunesScreen(
                 Tab(
                     selected = selectedTab == 0,
                     onClick = { selectedTab = 0 },
-                    text = { Text("Client Pages") }
+                    text = { Text("Страницы клиента") }
                 )
                 Tab(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    text = { Text("Editor") }
+                    text = { Text("Редактор") }
                 )
             }
 
@@ -147,7 +147,7 @@ fun RunesScreen(
                 ) {
                     item {
                         Text(
-                            text = "League Client Pages",
+                            text = "Страницы клиента League",
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -155,7 +155,7 @@ fun RunesScreen(
                     if (runePages.isEmpty()) {
                         item {
                             Text(
-                                text = "Connect to League Client to load rune pages.",
+                                text = "Подключитесь к клиенту League для загрузки страниц рун.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -187,7 +187,7 @@ fun RunesScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = if (page.isEditable) "Custom Page" else "Riot Preset (Read-Only)",
+                                            text = if (page.isEditable) "Своя страница" else "Пресет Riot (только чтение)",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -195,7 +195,7 @@ fun RunesScreen(
                                     if (isActive) {
                                         Icon(
                                             Icons.Default.Check,
-                                            contentDescription = "Active",
+                                            contentDescription = "Активна",
                                             tint = EmeraldGreen
                                         )
                                     }
@@ -207,7 +207,7 @@ fun RunesScreen(
                     item {
                         Spacer(Modifier.height(10.dp))
                         Text(
-                            text = "Saved Phone Presets",
+                            text = "Сохранённые пресеты на телефоне",
                             style = MaterialTheme.typography.titleSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -216,7 +216,7 @@ fun RunesScreen(
                     if (localPresets.isEmpty()) {
                         item {
                             Text(
-                                text = "Save custom pages from the Editor tab for 1-tap reuse.",
+                                text = "Сохраняйте свои сборки на вкладке «Редактор» для быстрого применения.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -238,7 +238,7 @@ fun RunesScreen(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(preset.name, fontWeight = FontWeight.SemiBold)
                                         Text(
-                                            text = "9 perks saved locally",
+                                            text = "9 рун сохранено локально",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -256,10 +256,10 @@ fun RunesScreen(
                                                 )
                                             }
                                         ) {
-                                            Text("Apply")
+                                            Text("Применить")
                                         }
                                         IconButton(onClick = { onDeleteLocalPreset(preset.id) }) {
-                                            Icon(Icons.Default.Delete, contentDescription = "Delete")
+                                            Icon(Icons.Default.Delete, contentDescription = "Удалить")
                                         }
                                     }
                                 }
@@ -274,7 +274,7 @@ fun RunesScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "Connect to Desktop with League Client open to load live rune & stat shard metadata.",
+                            text = "Подключитесь к ПК с открытым клиентом League для загрузки актуальных рун и осколков.",
                             modifier = Modifier.padding(24.dp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -298,14 +298,14 @@ fun RunesScreen(
                             OutlinedTextField(
                                 value = editorName,
                                 onValueChange = { editorName = it },
-                                label = { Text("Rune Page Name") },
+                                label = { Text("Название страницы рун") },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
 
                         item {
-                            Text("Primary Tree", fontWeight = FontWeight.Bold, color = HextechGold)
+                            Text("Основной путь", fontWeight = FontWeight.Bold, color = HextechGold)
                             Spacer(Modifier.height(6.dp))
                             StyleSelectorRow(
                                 styles = styles,
@@ -324,7 +324,7 @@ fun RunesScreen(
                             items(primaryStyle.slots.take(4).withIndex().toList()) { (rowIdx, slot) ->
                                 val selectedId = primarySlots.getOrNull(rowIdx) ?: 0
                                 PerkRow(
-                                    title = if (rowIdx == 0) "Keystone" else "Primary Row $rowIdx",
+                                    title = if (rowIdx == 0) "Ключевая руна" else "Основная строка $rowIdx",
                                     perkIds = slot.perks,
                                     selectedIds = setOf(selectedId),
                                     perksMap = perksMap,
@@ -342,7 +342,7 @@ fun RunesScreen(
                         item {
                             HorizontalDivider()
                             Spacer(Modifier.height(6.dp))
-                            Text("Secondary Tree", fontWeight = FontWeight.Bold, color = ArcaneBlue)
+                            Text("Дополнительный путь", fontWeight = FontWeight.Bold, color = ArcaneBlue)
                             Spacer(Modifier.height(6.dp))
                             StyleSelectorRow(
                                 styles = styles.filter { it.id != primaryStyleId },
@@ -355,7 +355,7 @@ fun RunesScreen(
                         if (subStyle != null) {
                             items(subStyle.slots.drop(1).take(3).withIndex().toList()) { (rowIdx, slot) ->
                                 PerkRow(
-                                    title = "Secondary Row ${rowIdx + 1}",
+                                    title = "Доп. строка ${rowIdx + 1}",
                                     perkIds = slot.perks,
                                     selectedIds = secondaryPicks.map { it.perkId }.toSet(),
                                     perksMap = perksMap,
@@ -375,12 +375,12 @@ fun RunesScreen(
                             item {
                                 HorizontalDivider()
                                 Spacer(Modifier.height(6.dp))
-                                Text("Stat Shards (Live Patch)", fontWeight = FontWeight.Bold)
+                                Text("Осколки характеристик", fontWeight = FontWeight.Bold)
                             }
                             items(primaryStyle.statShardRows.withIndex().toList()) { (rowIdx, shardRow) ->
                                 val selectedShard = shardSelections.getOrNull(rowIdx) ?: 0
                                 PerkRow(
-                                    title = "Shard Row ${rowIdx + 1}",
+                                    title = "Осколок ${rowIdx + 1}",
                                     perkIds = shardRow,
                                     selectedIds = setOf(selectedShard),
                                     perksMap = perksMap,
@@ -412,7 +412,7 @@ fun RunesScreen(
                                     },
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Text("Save Preset")
+                                    Text("Сохранить пресет")
                                 }
                                 Button(
                                     enabled = canApply && !busy,
@@ -428,7 +428,7 @@ fun RunesScreen(
                                     },
                                     modifier = Modifier.weight(1f)
                                 ) {
-                                    Text("Apply to Client")
+                                    Text("Применить")
                                 }
                             }
                         }

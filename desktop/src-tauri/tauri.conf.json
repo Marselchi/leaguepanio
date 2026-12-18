@@ -14,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "LoL LAN Companion",
+        "title": "LoL LAN Компаньон",
         "width": 430,
         "height": 580,
         "resizable": false,

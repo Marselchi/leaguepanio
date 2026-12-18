@@ -173,7 +173,7 @@ private fun LoLRemoteRoot(viewModel: MainViewModel = hiltViewModel()) {
                         )
                     } else {
                         LobbyScreen(
-                            serverName = pairedServer?.serverName ?: "Desktop PC",
+                            serverName = pairedServer?.serverName ?: "ПК",
                             connectionState = connectionState,
                             snapshot = snapshot,
                             queueWatchEnabled = queueWatchEnabled,

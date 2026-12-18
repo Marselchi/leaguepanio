@@ -33,17 +33,17 @@ fun LobbyScreen(
 
     val phaseTitle = when {
         connectionState != ConnectionState.Connected -> when (connectionState) {
-            ConnectionState.SearchingLan -> "Searching for PC on Wi-Fi..."
-            ConnectionState.Connecting -> "Connecting to $serverName..."
-            is ConnectionState.Disconnected -> "Disconnected: ${connectionState.reason}"
-            ConnectionState.Unpaired -> "Not Paired"
+            ConnectionState.SearchingLan -> "Поиск ПК по Wi-Fi..."
+            ConnectionState.Connecting -> "Подключение к $serverName..."
+            is ConnectionState.Disconnected -> "Отключено: ${connectionState.reason}"
+            ConnectionState.Unpaired -> "Не привязан"
             ConnectionState.Connected -> ""
         }
-        !lcuConnected -> "Waiting for League Client"
-        phase == "Matchmaking" -> "In Queue — Listening for Match..."
-        phase == "Lobby" -> "In Lobby"
-        phase == "InProgress" || phase == "Loading" || phase == "GameStart" -> "Match In Progress (Read-Only)"
-        else -> "League Client Connected ($phase)"
+        !lcuConnected -> "Ожидание клиента League"
+        phase == "Matchmaking" -> "В очереди — ожидание матча..."
+        phase == "Lobby" -> "В лобби"
+        phase == "InProgress" || phase == "Loading" || phase == "GameStart" -> "Игра идёт (только просмотр)"
+        else -> "Клиент League подключён ($phase)"
     }
 
     Column(
@@ -65,13 +65,13 @@ fun LobbyScreen(
                     color = HextechGold
                 )
                 Text(
-                    text = if (connectionState == ConnectionState.Connected) "LAN Connected" else "Offline",
+                    text = if (connectionState == ConnectionState.Connected) "LAN подключено" else "Офлайн",
                     style = MaterialTheme.typography.labelMedium,
                     color = if (connectionState == ConnectionState.Connected) EmeraldGreen else MaterialTheme.colorScheme.error
                 )
             }
             IconButton(onClick = onOpenPairing) {
-                Icon(Icons.Default.Settings, contentDescription = "Server Settings")
+                Icon(Icons.Default.Settings, contentDescription = "Настройки сервера")
             }
         }
 
@@ -87,11 +87,11 @@ fun LobbyScreen(
                 )
                 Text(
                     text = if (phase == "Matchmaking") {
-                        "Keep Active Queue Watch on to receive a full-screen ReadyCheck alert even when your screen is locked."
+                        "Держите включённым «Активное наблюдение за очередью», чтобы получать уведомление на экран блокировки при нахождении матча."
                     } else if (phase == "InProgress" || phase == "Loading") {
-                        "Remote pre-game write actions are locked while in game."
+                        "Дистанционные действия заблокированы во время игры."
                     } else {
-                        "All actions require an explicit tap — no automatic queue accept or auto-pick."
+                        "Все действия выполняются только по вашему нажатию — без автопринятия и автопика."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -100,7 +100,7 @@ fun LobbyScreen(
                 if (connectionState is ConnectionState.Disconnected) {
                     Spacer(Modifier.height(4.dp))
                     Button(onClick = onReconnect) {
-                        Text("Reconnect Now")
+                        Text("Переподключить")
                     }
                 }
             }
@@ -126,12 +126,12 @@ fun LobbyScreen(
                     )
                     Column {
                         Text(
-                            text = "Active Queue Watch",
+                            text = "Активное наблюдение за очередью",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "Keeps WebSocket alive in background & alerts on match pop",
+                            text = "Держит WebSocket в фоне и оповещает о найденном матче",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -152,7 +152,7 @@ fun LobbyScreen(
         ) {
             Icon(Icons.Default.AutoAwesome, contentDescription = null)
             Spacer(Modifier.width(8.dp))
-            Text("Manage Runes & Phone Presets")
+            Text("Руны и пресеты на телефоне")
         }
     }
 }

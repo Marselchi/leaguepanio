@@ -1,5 +1,9 @@
 package com.lolremote.ui.pairing
 
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -12,9 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.google.mlkit.vision.barcode.common.Barcode
-import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
-import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import androidx.core.content.ContextCompat
 import com.lolremote.data.network.ConnectionState
 import com.lolremote.data.storage.PairedServerConfig
 import com.lolremote.ui.theme.EmeraldGreen
@@ -33,12 +35,25 @@ fun PairingScreen(
     onBackToLobby: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
+    var showScanner by remember { mutableStateOf(false) }
     var showManual by remember { mutableStateOf(false) }
     var ip by remember { mutableStateOf("") }
     var port by remember { mutableStateOf("38443") }
     var fp by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
+    var jsonPaste by remember { mutableStateOf("") }
     var scannerError by remember { mutableStateOf<String?>(null) }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            scannerError = null
+            showScanner = true
+        } else {
+            scannerError = "Разрешите доступ к камере для сканирования QR-кода"
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -48,13 +63,13 @@ fun PairingScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text(
-            text = "LoL LAN Companion",
+            text = "LoL LAN Компаньон",
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold,
             color = HextechGold
         )
         Text(
-            text = "Connect to your PC over local Wi-Fi for remote pre-game lobby actions.",
+            text = "Подключитесь к ПК по домашнему Wi-Fi для управления лобби и выбором чемпиона.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -66,23 +81,23 @@ fun PairingScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "Paired PC: ${pairedServer.serverName}",
+                        text = "Привязанный ПК: ${pairedServer.serverName}",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "Address: ${pairedServer.lastIp}:${pairedServer.port}",
+                        text = "Адрес: ${pairedServer.lastIp}:${pairedServer.port}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Text(
-                        text = "Status: ${
+                        text = "Статус: ${
                             when (connectionState) {
-                                ConnectionState.Connected -> "Connected"
-                                ConnectionState.Connecting -> "Connecting..."
-                                ConnectionState.SearchingLan -> "Searching LAN (mDNS)..."
-                                is ConnectionState.Disconnected -> "Disconnected (${connectionState.reason})"
-                                ConnectionState.Unpaired -> "Unpaired"
+                                ConnectionState.Connected -> "Подключено"
+                                ConnectionState.Connecting -> "Подключение..."
+                                ConnectionState.SearchingLan -> "Поиск ПК в сети (mDNS)..."
+                                is ConnectionState.Disconnected -> "Отключено (${connectionState.reason})"
+                                ConnectionState.Unpaired -> "Не привязан"
                             }
                         }",
                         color = if (connectionState == ConnectionState.Connected) {
@@ -93,10 +108,10 @@ fun PairingScreen(
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         Button(onClick = onReconnect, modifier = Modifier.weight(1f)) {
-                            Text("Reconnect Now")
+                            Text("Переподключить")
                         }
                         OutlinedButton(onClick = onUnpair, modifier = Modifier.weight(1f)) {
-                            Text("Unpair")
+                            Text("Отвязать")
                         }
                     }
                     if (onBackToLobby != null) {
@@ -104,7 +119,7 @@ fun PairingScreen(
                             onClick = onBackToLobby,
                             modifier = Modifier.align(Alignment.End)
                         ) {
-                            Text("Go to Lobby")
+                            Text("Перейти в лобби")
                         }
                     }
                 }
@@ -114,23 +129,15 @@ fun PairingScreen(
         Button(
             onClick = {
                 scannerError = null
-                val options = GmsBarcodeScannerOptions.Builder()
-                    .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
-                    .enableAutoZoom()
-                    .build()
-                val scanner = GmsBarcodeScanning.getClient(context, options)
-                scanner.startScan()
-                    .addOnSuccessListener { barcode ->
-                        val raw = barcode.rawValue
-                        if (!raw.isNullOrBlank()) {
-                            onScanQr(raw)
-                        } else {
-                            scannerError = "QR code had no readable payload"
-                        }
-                    }
-                    .addOnFailureListener { err ->
-                        scannerError = err.message ?: "QR scanner unavailable"
-                    }
+                val granted = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.CAMERA
+                ) == PackageManager.PERMISSION_GRANTED
+                if (granted) {
+                    showScanner = true
+                } else {
+                    cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                }
             },
             enabled = !busy,
             modifier = Modifier
@@ -139,7 +146,7 @@ fun PairingScreen(
         ) {
             Icon(Icons.Default.QrCodeScanner, contentDescription = null)
             Spacer(Modifier.width(10.dp))
-            Text("Scan Desktop QR Code", fontWeight = FontWeight.SemiBold)
+            Text("Сканировать QR-код ПК", fontWeight = FontWeight.SemiBold)
         }
 
         val message = pairingStatus ?: scannerError
@@ -158,7 +165,7 @@ fun PairingScreen(
         }
 
         TextButton(onClick = { showManual = !showManual }) {
-            Text(if (showManual) "Hide Manual Entry" else "Enter Connection Details Manually")
+            Text(if (showManual) "Скрыть ручной ввод" else "Ввести данные вручную")
         }
 
         if (showManual) {
@@ -168,30 +175,47 @@ fun PairingScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     OutlinedTextField(
+                        value = jsonPaste,
+                        onValueChange = { jsonPaste = it },
+                        label = { Text("Или вставьте JSON из QR целиком") },
+                        maxLines = 3,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (jsonPaste.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = { onScanQr(jsonPaste) },
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text("Подключиться по JSON")
+                        }
+                    }
+                    HorizontalDivider()
+                    OutlinedTextField(
                         value = ip,
                         onValueChange = { ip = it },
-                        label = { Text("Desktop LAN IP (e.g. 192.168.1.42)") },
+                        label = { Text("IP адрес ПК (например, 192.168.1.42)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = port,
                         onValueChange = { port = it },
-                        label = { Text("Port") },
+                        label = { Text("Порт") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = fp,
                         onValueChange = { fp = it },
-                        label = { Text("TLS Fingerprint (64 hex chars)") },
+                        label = { Text("Отпечаток TLS (64 hex-символа)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = code,
                         onValueChange = { code = it },
-                        label = { Text("One-Time Pairing Code") },
+                        label = { Text("Одноразовый код") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -200,10 +224,24 @@ fun PairingScreen(
                         enabled = !busy,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Pair Manually")
+                        Text("Привязать вручную")
                     }
                 }
             }
         }
+    }
+
+    if (showScanner) {
+        QrScannerDialog(
+            onQrScanned = { raw ->
+                showScanner = false
+                onScanQr(raw)
+            },
+            onError = { err ->
+                showScanner = false
+                scannerError = err
+            },
+            onDismiss = { showScanner = false }
+        )
     }
 }

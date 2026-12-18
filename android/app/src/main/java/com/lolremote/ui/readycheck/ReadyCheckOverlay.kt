@@ -66,7 +66,7 @@ fun ReadyCheckOverlay(
             modifier = Modifier.fillMaxWidth()
         ) {
             Text(
-                text = "MATCH FOUND",
+                text = "МАТЧ НАЙДЕН",
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.ExtraBold,
                 color = HextechGold
@@ -81,7 +81,7 @@ fun ReadyCheckOverlay(
                     trackColor = MaterialTheme.colorScheme.surfaceVariant
                 )
                 Text(
-                    text = "${secondsDisplay}s",
+                    text = "${secondsDisplay}с",
                     style = MaterialTheme.typography.displaySmall,
                     fontWeight = FontWeight.Bold
                 )
@@ -95,7 +95,13 @@ fun ReadyCheckOverlay(
                 )
             } else if (submitted || readyCheck.playerResponse != "None") {
                 Text(
-                    text = "Response: ${readyCheck.playerResponse.ifBlank { "Sent" }}",
+                    text = "Ответ: ${
+                        when (readyCheck.playerResponse) {
+                            "Accepted" -> "Принято"
+                            "Declined" -> "Отклонено"
+                            else -> "Отправлено"
+                        }
+                    }",
                     style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -117,7 +123,7 @@ fun ReadyCheckOverlay(
                     .height(64.dp)
             ) {
                 Text(
-                    text = "ACCEPT",
+                    text = "ПРИНЯТЬ",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.ExtraBold
                 )
@@ -136,7 +142,7 @@ fun ReadyCheckOverlay(
                     .height(56.dp)
             ) {
                 Text(
-                    text = "DECLINE",
+                    text = "ОТКЛОНИТЬ",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )

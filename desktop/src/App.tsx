@@ -44,23 +44,37 @@ interface ActivePairingSession {
   expiresAtMs: number;
 }
 
-const MOCK_PHASES = [
-  "Lobby",
-  "Matchmaking",
-  "ReadyCheck",
-  "ChampSelectPlanning",
-  "ChampSelectBan",
-  "ChampSelectPick",
-  "ChampSelectFinalization",
-  "InProgress",
+const MOCK_PHASES: Array<{ id: string; label: string }> = [
+  { id: "Lobby", label: "Лобби" },
+  { id: "Matchmaking", label: "Поиск игры" },
+  { id: "ReadyCheck", label: "Проверка готовности" },
+  { id: "ChampSelectPlanning", label: "Выбор: планирование" },
+  { id: "ChampSelectBan", label: "Выбор: бан" },
+  { id: "ChampSelectPick", label: "Выбор: пик" },
+  { id: "ChampSelectFinalization", label: "Выбор: подготовка" },
+  { id: "InProgress", label: "В игре" },
 ];
+
+const PHASE_LABELS: Record<string, string> = {
+  None: "Нет",
+  Lobby: "Лобби",
+  Matchmaking: "В очереди",
+  ReadyCheck: "Матч найден",
+  ChampSelect: "Выбор чемпиона",
+  GameStart: "Запуск игры",
+  Loading: "Загрузка",
+  InProgress: "В игре",
+  Reconnect: "Переподключение",
+  WaitingForStats: "Ожидание статистики",
+  EndOfGame: "Конец игры",
+};
 
 function formatRelativeTime(epochMs: number): string {
   const diffSec = Math.max(0, Math.floor((Date.now() - epochMs) / 1000));
-  if (diffSec < 60) return "just now";
-  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
-  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
-  return new Date(epochMs).toLocaleDateString();
+  if (diffSec < 60) return "только что";
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)} мин. назад`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} ч. назад`;
+  return new Date(epochMs).toLocaleDateString("ru-RU");
 }
 
 export default function App() {
@@ -69,6 +83,7 @@ export default function App() {
   const [pairing, setPairing] = useState<ActivePairingSession | null>(null);
   const [pairingDeviceCountBaseline, setPairingDeviceCountBaseline] = useState<number>(0);
   const [secondsLeft, setSecondsLeft] = useState(0);
+  const [copiedNotice, setCopiedNotice] = useState<string | null>(null);
   const [leaguePathInput, setLeaguePathInput] = useState("");
   const [lanPortInput, setLanPortInput] = useState("38443");
   const [saving, setSaving] = useState(false);
@@ -138,6 +153,16 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [pairing]);
 
+  const handleCopyText = async (label: string, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedNotice(`Скопировано: ${label}`);
+      window.setTimeout(() => setCopiedNotice(null), 2000);
+    } catch (err) {
+      setErrorMsg(`Не удалось скопировать: ${String(err)}`);
+    }
+  };
+
   const handleRevoke = async (deviceId: string) => {
     setErrorMsg(null);
     try {
@@ -154,7 +179,7 @@ export default function App() {
       const selected = await open({
         directory: true,
         multiple: false,
-        title: "Select League of Legends Folder",
+        title: "Выберите папку установки League of Legends",
       });
       if (typeof selected === "string") {
         setLeaguePathInput(selected);
@@ -168,12 +193,12 @@ export default function App() {
     setErrorMsg(null);
     const trimmedPort = lanPortInput.trim();
     if (!/^\d+$/.test(trimmedPort)) {
-      setErrorMsg("LAN port must be an integer between 1024 and 65535.");
+      setErrorMsg("Порт LAN должен быть целым числом от 1024 до 65535.");
       return;
     }
     const parsedPort = Number(trimmedPort);
     if (!Number.isInteger(parsedPort) || parsedPort < 1024 || parsedPort > 65535) {
-      setErrorMsg("LAN port must be an integer between 1024 and 65535.");
+      setErrorMsg("Порт LAN должен быть целым числом от 1024 до 65535.");
       return;
     }
     setSaving(true);
@@ -221,16 +246,20 @@ export default function App() {
         : "gray";
 
   const statusText = !state
-    ? "Loading..."
+    ? "Загрузка..."
     : state.lcuConnected
-      ? "Connected to League Client"
-      : "Waiting for League Client";
+      ? "Клиент League подключён"
+      : "Ожидание клиента League";
+
+  const phaseDisplay = state
+    ? (PHASE_LABELS[state.gameflowPhase] ?? state.gameflowPhase)
+    : "Нет";
 
   return (
     <div className="app">
       <header className="header">
         <div className="title-group">
-          <h1 className="title">LoL LAN Companion</h1>
+          <h1 className="title">LoL LAN Компаньон</h1>
           {state?.mockMode && <span className="badge">MOCK LCU</span>}
         </div>
         <nav className="tabs">
@@ -238,18 +267,19 @@ export default function App() {
             className={`tab-btn ${tab === "dashboard" ? "active" : ""}`}
             onClick={() => setTab("dashboard")}
           >
-            Status
+            Статус
           </button>
           <button
             className={`tab-btn ${tab === "settings" ? "active" : ""}`}
             onClick={() => setTab("settings")}
           >
-            Settings
+            Настройки
           </button>
         </nav>
       </header>
 
       {errorMsg && <div className="error-banner">{errorMsg}</div>}
+      {copiedNotice && <div className="badge">{copiedNotice}</div>}
 
       {tab === "dashboard" ? (
         <>
@@ -259,29 +289,29 @@ export default function App() {
                 <span className={`dot ${statusDotClass}`} />
                 <span>{statusText}</span>
               </div>
-              <span className="badge">{state?.gameflowPhase ?? "None"}</span>
+              <span className="badge">{phaseDisplay}</span>
             </div>
 
             {state && (
               <div className="meta-grid">
                 <div className="meta-item">
-                  <span className="meta-label">LAN Server (HTTPS/WSS)</span>
+                  <span className="meta-label">LAN-сервер (HTTPS/WSS)</span>
                   <span className="meta-value">
                     {state.lanIp}:{state.lanPort}
                   </span>
                 </div>
                 <div className="meta-item">
-                  <span className="meta-label">mDNS Discovery</span>
+                  <span className="meta-label">Обнаружение mDNS</span>
                   <span className="meta-value">
-                    {state.mdnsActive ? "_lolremote._tcp.local." : "Fallback IP"}
+                    {state.mdnsActive ? "_lolremote._tcp.local." : "Прямой IP"}
                   </span>
                 </div>
                 <div className="meta-item">
-                  <span className="meta-label">TLS Fingerprint</span>
+                  <span className="meta-label">Отпечаток TLS</span>
                   <span className="meta-value">{state.certFingerprintShort}...</span>
                 </div>
                 <div className="meta-item">
-                  <span className="meta-label">Active Phones</span>
+                  <span className="meta-label">Активных телефонов</span>
                   <span className="meta-value">{state.connectedPhonesCount}</span>
                 </div>
               </div>
@@ -291,16 +321,16 @@ export default function App() {
           {state?.mockMode && (
             <section className="card">
               <div className="card-header">
-                <h2 className="card-title">Mock LCU Phase Simulator</h2>
+                <h2 className="card-title">Симулятор фаз Mock LCU</h2>
               </div>
               <div className="mock-grid">
                 {MOCK_PHASES.map((phase) => (
                   <button
-                    key={phase}
+                    key={phase.id}
                     className="btn mock-btn"
-                    onClick={() => void handleMockPhase(phase)}
+                    onClick={() => void handleMockPhase(phase.id)}
                   >
-                    {phase}
+                    {phase.label}
                   </button>
                 ))}
               </div>
@@ -309,9 +339,9 @@ export default function App() {
 
           <section className="card">
             <div className="card-header">
-              <h2 className="card-title">Phone Pairing</h2>
+              <h2 className="card-title">Привязка телефона</h2>
               <button className="btn btn-primary" onClick={() => void handleGenerateQr()}>
-                {pairing ? "Regenerate QR" : "Pair New Phone"}
+                {pairing ? "Обновить QR" : "Привязать телефон"}
               </button>
             </div>
 
@@ -325,27 +355,55 @@ export default function App() {
                   />
                 </div>
                 <div className="meta-label">
-                  Expires in <span className="mono">{secondsLeft}s</span> (single-use)
+                  Истекает через <span className="mono">{secondsLeft} с</span> (одноразовый)
                 </div>
                 <div className="manual-info">
                   <div>
-                    IP / Port:{" "}
+                    IP / Порт:{" "}
                     <span className="mono">
                       {pairing.payload.ip}:{pairing.payload.port}
                     </span>
                   </div>
                   <div>
-                    FP: <span className="mono">{pairing.payload.fp.slice(0, 16)}...</span>
+                    Отпечаток TLS (FP):{" "}
+                    <div className="mono" style={{ wordBreak: "break-all" }}>
+                      {pairing.payload.fp}
+                    </div>
                   </div>
                   <div>
-                    Code: <span className="mono">{pairing.payload.code}</span>
+                    Код:{" "}
+                    <div className="mono" style={{ wordBreak: "break-all" }}>
+                      {pairing.payload.code}
+                    </div>
+                  </div>
+                  <div className="field-row" style={{ marginTop: 6 }}>
+                    <button
+                      className="btn"
+                      onClick={() => void handleCopyText("FP", pairing.payload.fp)}
+                    >
+                      Копировать FP
+                    </button>
+                    <button
+                      className="btn"
+                      onClick={() => void handleCopyText("Код", pairing.payload.code)}
+                    >
+                      Копировать код
+                    </button>
+                    <button
+                      className="btn"
+                      onClick={() =>
+                        void handleCopyText("QR JSON", JSON.stringify(pairing.payload))
+                      }
+                    >
+                      Копировать JSON
+                    </button>
                   </div>
                 </div>
               </div>
             ) : (
               <span className="meta-label">
-                Click &quot;Pair New Phone&quot; and scan the QR code from the Android app on
-                the same Wi-Fi network.
+                Нажмите «Привязать телефон» и отсканируйте QR-код в приложении Android в
+                той же сети Wi-Fi.
               </span>
             )}
           </section>
@@ -353,12 +411,12 @@ export default function App() {
           <section className="card">
             <div className="card-header">
               <h2 className="card-title">
-                Paired Devices ({state?.pairedDevices.length ?? 0})
+                Привязанные устройства ({state?.pairedDevices.length ?? 0})
               </h2>
             </div>
 
             {!state || state.pairedDevices.length === 0 ? (
-              <span className="meta-label">No phones paired yet.</span>
+              <span className="meta-label">Привязанных телефонов пока нет.</span>
             ) : (
               <div className="device-list">
                 {state.pairedDevices.map((dev) => (
@@ -369,7 +427,7 @@ export default function App() {
                         <span>{dev.deviceName}</span>
                       </div>
                       <span className="device-sub">
-                        {dev.isConnected ? "Connected" : "Offline"} · Last seen{" "}
+                        {dev.isConnected ? "В сети" : "Не в сети"} · Был{" "}
                         {formatRelativeTime(dev.lastSeenMs)}
                       </span>
                     </div>
@@ -377,7 +435,7 @@ export default function App() {
                       className="btn btn-danger"
                       onClick={() => void handleRevoke(dev.deviceId)}
                     >
-                      Revoke
+                      Отозвать
                     </button>
                   </div>
                 ))}
@@ -387,11 +445,11 @@ export default function App() {
         </>
       ) : (
         <section className="card">
-          <h2 className="card-title">Desktop Settings</h2>
+          <h2 className="card-title">Настройки ПК</h2>
 
           <div className="field">
             <label className="meta-label" htmlFor="league-path">
-              League of Legends Install Folder (optional override)
+              Папка установки League of Legends (необязательно)
             </label>
             <div className="field-row">
               <input
@@ -399,17 +457,17 @@ export default function App() {
                 className="input"
                 value={leaguePathInput}
                 onChange={(e) => setLeaguePathInput(e.target.value)}
-                placeholder="Auto-detected via RiotClientInstalls / default paths"
+                placeholder="Автоопределение через RiotClientInstalls / стандартные пути"
               />
               <button className="btn" onClick={() => void handleBrowseLeagueDir()}>
-                Browse
+                Обзор
               </button>
             </div>
           </div>
 
           <div className="field">
             <label className="meta-label" htmlFor="lan-port">
-              LAN HTTPS/WSS Port (1024–65535)
+              Порт LAN HTTPS/WSS (1024–65535)
             </label>
             <input
               id="lan-port"
@@ -421,7 +479,7 @@ export default function App() {
 
           <div className="toggle-row">
             <label className="meta-label" htmlFor="autostart-toggle">
-              Start with Windows
+              Запускать вместе с Windows
             </label>
             <input
               id="autostart-toggle"
@@ -436,21 +494,30 @@ export default function App() {
             disabled={saving}
             onClick={() => void handleSaveSettings()}
           >
-            {saving ? "Saving..." : "Save Settings"}
+            {saving ? "Сохранение..." : "Сохранить настройки"}
           </button>
 
           <div className="hint">
-            <strong>Windows Firewall Tip:</strong> Ensure your Wi-Fi network is set to{" "}
-            <strong>Private</strong> and allow inbound TCP on port{" "}
-            <span className="mono">{state?.lanPort ?? 38443}</span> in Windows Defender
-            Firewall so your Android phone can connect over LAN.
+            <strong>Подсказка по брандмауэру Windows:</strong> Убедитесь, что профиль
+            Wi-Fi установлен как <strong>Частная сеть</strong>, и разрешите входящий TCP на
+            порт <span className="mono">{state?.lanPort ?? 38443}</span>, чтобы телефон в
+            локальной сети мог подключиться.
           </div>
 
           <div className="hint">
-            <strong>Full Certificate Fingerprint (SHA-256):</strong>
+            <strong>Полный отпечаток сертификата (SHA-256):</strong>
             <div className="mono" style={{ marginTop: 4, wordBreak: "break-all" }}>
               {state?.certFingerprint ?? ""}
             </div>
+            {state?.certFingerprint && (
+              <button
+                className="btn"
+                style={{ marginTop: 8 }}
+                onClick={() => void handleCopyText("Отпечаток TLS", state.certFingerprint)}
+              >
+                Копировать полный отпечаток
+              </button>
+            )}
           </div>
         </section>
       )}

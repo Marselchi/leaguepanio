@@ -43,13 +43,13 @@ import kotlin.math.ceil
 import kotlin.math.max
 
 private enum class ChampFilter(val label: String, val tag: String?) {
-    ALL("All", null),
-    OWNED("Owned", null),
-    FIGHTER("Top/Fighter", "Fighter"),
-    JUNGLE("Assassins", "Assassin"),
-    MAGE("Mid/Mage", "Mage"),
-    MARKSMAN("Bot/ADC", "Marksman"),
-    SUPPORT("Support", "Support")
+    ALL("Все", null),
+    OWNED("Доступные", null),
+    FIGHTER("Топ / Воин", "Fighter"),
+    JUNGLE("Убийцы", "Assassin"),
+    MAGE("Мид / Маг", "Mage"),
+    MARKSMAN("Бот / Стрелок", "Marksman"),
+    SUPPORT("Поддержка", "Support")
 }
 
 @Composable
@@ -174,9 +174,9 @@ fun ChampSelectScreen(
                         ) {
                             Text(
                                 text = if (isBanTurn) {
-                                    "BAN ${selectedChamp.name.uppercase()}"
+                                    "ЗАБАНИТЬ: ${selectedChamp.name.uppercase()}"
                                 } else {
-                                    "LOCK IN ${selectedChamp.name.uppercase()}"
+                                    "ПОДТВЕРДИТЬ: ${selectedChamp.name.uppercase()}"
                                 },
                                 fontWeight = FontWeight.ExtraBold
                             )
@@ -213,7 +213,7 @@ fun ChampSelectScreen(
                                         .size(28.dp)
                                         .clip(RoundedCornerShape(6.dp))
                                 )
-                                Text("Spells", style = MaterialTheme.typography.labelMedium)
+                                Text("Заклинания", style = MaterialTheme.typography.labelMedium)
                             }
                         }
 
@@ -231,13 +231,13 @@ fun ChampSelectScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = activeRunePage?.name ?: "Runes",
+                                    text = activeRunePage?.name ?: "Руны",
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     style = MaterialTheme.typography.labelLarge
                                 )
                                 Text(
-                                    text = "Edit",
+                                    text = "Изм.",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = HextechGold
                                 )
@@ -274,21 +274,27 @@ fun ChampSelectScreen(
                     Column {
                         Text(
                             text = if (isMyTurn) {
-                                if (isBanTurn) "YOUR TURN TO BAN" else "YOUR TURN TO PICK"
+                                if (isBanTurn) "ВАШ ХОД: БАН" else "ВАШ ХОД: ВЫБОР"
                             } else {
-                                champSelect.phaseName.ifBlank { "CHAMP SELECT" }
+                                when (champSelect.phaseName) {
+                                    "PLANNING" -> "ПЛАНИРОВАНИЕ"
+                                    "BAN_PICK" -> "БАНЫ И ПИКИ"
+                                    "FINALIZATION" -> "ПОДГОТОВКА"
+                                    "GAME_STARTING" -> "ЗАПУСК ИГРЫ"
+                                    else -> champSelect.phaseName.ifBlank { "ВЫБОР ЧЕМПИОНА" }
+                                }
                             },
                             fontWeight = FontWeight.Bold,
                             color = if (isMyTurn) HextechGold else MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Phase: ${champSelect.phaseName}",
+                            text = "Фаза: ${champSelect.phaseName}",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     Text(
-                        text = "${ceil(remainingMs / 1000.0).toInt()}s",
+                        text = "${ceil(remainingMs / 1000.0).toInt()}с",
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.ExtraBold,
                         color = if (remainingMs <= 7000L) CrimsonRed else HextechGold
@@ -327,8 +333,8 @@ fun ChampSelectScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "${swap.requesterLabel} requests ${
-                                if (swap.kind == "pickOrder") "Pick Order Swap" else "Champion Trade"
+                            text = "${swap.requesterLabel} предлагает ${
+                                if (swap.kind == "pickOrder") "обмен очередью пика" else "обмен чемпионами"
                             }",
                             style = MaterialTheme.typography.labelMedium,
                             modifier = Modifier.weight(1f)
@@ -338,13 +344,13 @@ fun ChampSelectScreen(
                                 onClick = { onRespondSwap(swap.kind, swap.id, "accept") },
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                             ) {
-                                Text("Accept", style = MaterialTheme.typography.labelSmall)
+                                Text("Принять", style = MaterialTheme.typography.labelSmall)
                             }
                             OutlinedButton(
                                 onClick = { onRespondSwap(swap.kind, swap.id, "decline") },
                                 contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
                             ) {
-                                Text("Decline", style = MaterialTheme.typography.labelSmall)
+                                Text("Отклонить", style = MaterialTheme.typography.labelSmall)
                             }
                         }
                     }
@@ -357,8 +363,8 @@ fun ChampSelectScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    BansRow("Ally Bans", champSelect.myTeamBans, ddragon)
-                    BansRow("Enemy Bans", champSelect.theirTeamBans, ddragon)
+                    BansRow("Баны союзников", champSelect.myTeamBans, ddragon)
+                    BansRow("Баны врагов", champSelect.theirTeamBans, ddragon)
                 }
             }
 
@@ -376,7 +382,7 @@ fun ChampSelectScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Teams (${champSelect.myTeam.size}v${champSelect.theirTeam.size})",
+                            text = "Команды (${champSelect.myTeam.size} на ${champSelect.theirTeam.size})",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -427,7 +433,7 @@ fun ChampSelectScreen(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("Search champion...") },
+                placeholder = { Text("Поиск чемпиона...") },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()

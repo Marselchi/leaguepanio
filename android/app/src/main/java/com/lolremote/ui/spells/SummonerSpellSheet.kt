@@ -51,7 +51,7 @@ fun SummonerSpellSheet(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
-                text = "Summoner Spells",
+                text = "Заклинания призывателя",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 color = HextechGold
@@ -64,7 +64,7 @@ fun SummonerSpellSheet(
                     )
                 ) {
                     Text(
-                        text = "Jungle Smite is enforced for your assigned role in Draft/Ranked.",
+                        text = "Кара (Smite) закреплена за вашей ролью лесника в режиме выбора.",
                         modifier = Modifier.padding(10.dp),
                         style = MaterialTheme.typography.bodySmall
                     )
@@ -76,7 +76,7 @@ fun SummonerSpellSheet(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 SpellSlotButton(
-                    label = "Slot D",
+                    label = "Слот D",
                     spellId = spell1Id,
                     selected = activeSlot == 0,
                     ddragon = ddragon,
@@ -84,7 +84,7 @@ fun SummonerSpellSheet(
                     modifier = Modifier.weight(1f)
                 )
                 SpellSlotButton(
-                    label = "Slot F",
+                    label = "Слот F",
                     spellId = spell2Id,
                     selected = activeSlot == 1,
                     ddragon = ddragon,

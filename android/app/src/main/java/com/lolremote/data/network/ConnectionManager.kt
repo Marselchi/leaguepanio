@@ -114,7 +114,7 @@ class ConnectionManager @Inject constructor(
                             json.decodeFromString<ActionOkResponse>(bodyStr)
                         }.getOrNull()
                         throw IllegalStateException(
-                            err?.message ?: "Pairing failed (${response.code})"
+                            err?.message ?: "Ошибка сопряжения (${response.code})"
                         )
                     }
 
@@ -156,7 +156,7 @@ class ConnectionManager @Inject constructor(
                 val resolved = resolveLanEndpoint(client, config)
                 if (resolved == null) {
                     _connectionState.value =
-                        ConnectionState.Disconnected("PC not reachable on LAN")
+                        ConnectionState.Disconnected("ПК недоступен в сети")
                     waitBackoffOrSignal(backoffMs)
                     backoffMs = min(backoffMs * 2, 10_000L)
                     continue
@@ -179,13 +179,13 @@ class ConnectionManager @Inject constructor(
 
                 if (disconnectReason == "UNAUTHORIZED") {
                     _connectionState.value =
-                        ConnectionState.Disconnected("Device was revoked by Desktop")
+                        ConnectionState.Disconnected("Устройство отозвано на ПК")
                     // Stop hammering when revoked until user repairs or clicks Reconnect
                     reconnectSignal.first()
                     backoffMs = 1000L
                 } else {
                     _connectionState.value =
-                        ConnectionState.Disconnected(disconnectReason ?: "Disconnected")
+                        ConnectionState.Disconnected(disconnectReason ?: "Отключено")
                     waitBackoffOrSignal(backoffMs)
                     backoffMs = min(backoffMs * 2, 10_000L)
                 }
@@ -322,7 +322,7 @@ class ConnectionManager @Inject constructor(
                 ) {
                     val reason = when (response?.code) {
                         401 -> "UNAUTHORIZED"
-                        else -> t.message ?: "Connection lost"
+                        else -> t.message ?: "Соединение потеряно"
                     }
                     finish(reason)
                 }
@@ -454,7 +454,7 @@ class ConnectionManager @Inject constructor(
             val baseUrl = activeBaseUrl
             val token = _pairedServer.value?.authToken
             if (client == null || baseUrl == null || token == null) {
-                val msg = "Not connected to Desktop PC"
+                val msg = "Нет подключения к ПК"
                 _lastError.value = msg
                 return@withContext Result.failure(IllegalStateException(msg))
             }
@@ -475,7 +475,7 @@ class ConnectionManager @Inject constructor(
                         json.decodeFromString<ActionOkResponse>(raw)
                     }.getOrNull()
                     if (!resp.isSuccessful || parsed?.ok == false) {
-                        val msg = parsed?.message ?: "Action failed (${resp.code})"
+                        val msg = parsed?.message ?: "Ошибка действия (${resp.code})"
                         _lastError.value = msg
                         throw IllegalStateException(msg)
                     }

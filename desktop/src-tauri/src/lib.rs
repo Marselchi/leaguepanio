@@ -172,16 +172,16 @@ fn schedule_ui_and_tray_refresh(app: AppHandle) {
                 let _ = tray.set_icon(Some(make_tray_rgba_icon(color)));
                 let tooltip = if dto.connected_phones_count > 0 {
                     format!(
-                        "LoL LAN Companion — Phone connected ({})",
+                        "LoL LAN Компаньон — Телефон подключён ({})",
                         dto.gameflow_phase
                     )
                 } else if dto.lcu_connected {
                     format!(
-                        "LoL LAN Companion — League connected ({})",
+                        "LoL LAN Компаньон — Клиент League подключён ({})",
                         dto.gameflow_phase
                     )
                 } else {
-                    "LoL LAN Companion — Waiting for League Client".to_string()
+                    "LoL LAN Компаньон — Ожидание клиента League".to_string()
                 };
                 let _ = tray.set_tooltip(Some(tooltip));
             }
@@ -289,7 +289,7 @@ async fn update_settings(
     lan_port: u16,
 ) -> Result<DashboardStateDto, String> {
     if lan_port < 1024 {
-        return Err("LAN port must be between 1024 and 65535".to_string());
+        return Err("Порт LAN должен быть от 1024 до 65535".to_string());
     }
 
     let cleaned_path = league_path.and_then(|p| {
@@ -427,19 +427,19 @@ pub fn run() {
             });
 
             // Build system tray
-            let open_item = MenuItem::with_id(app, "open", "Open Window", true, None::<&str>)?;
+            let open_item = MenuItem::with_id(app, "open", "Открыть окно", true, None::<&str>)?;
             let qr_item =
-                MenuItem::with_id(app, "show_qr", "Show QR Pairing Code", true, None::<&str>)?;
+                MenuItem::with_id(app, "show_qr", "Показать QR-код", true, None::<&str>)?;
             let autostart_enabled = app.autolaunch().is_enabled().unwrap_or(false);
             let autostart_item = CheckMenuItem::with_id(
                 app,
                 "autostart",
-                "Start with Windows",
+                "Запускать с Windows",
                 true,
                 autostart_enabled,
                 None::<&str>,
             )?;
-            let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+            let quit_item = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
             let sep1 = PredefinedMenuItem::separator(app)?;
             let sep2 = PredefinedMenuItem::separator(app)?;
 
@@ -465,7 +465,7 @@ pub fn run() {
                 } else {
                     TrayColor::Gray
                 }))
-                .tooltip("LoL LAN Companion — Starting...")
+                .tooltip("LoL LAN Компаньон — Запуск...")
                 .menu(&tray_menu)
                 .show_menu_on_left_click(false)
                 .on_tray_icon_event(|tray, event| {

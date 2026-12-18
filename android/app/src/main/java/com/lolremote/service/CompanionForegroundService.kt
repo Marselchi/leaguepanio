@@ -55,7 +55,7 @@ class CompanionForegroundService : Service() {
         }
         _isRunning.value = true
 
-        val initialNotification = buildStatusNotification("Active Queue Watch", "Connecting to PC...")
+        val initialNotification = buildStatusNotification("Наблюдение за очередью", "Подключение к ПК...")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
                 STATUS_NOTIFICATION_ID,
@@ -80,17 +80,17 @@ class CompanionForegroundService : Service() {
                         }
 
                         val title = when (conn) {
-                            is ConnectionState.Connected -> "LoL Queue Watch — $phase"
-                            is ConnectionState.SearchingLan -> "Searching for PC on Wi-Fi..."
-                            is ConnectionState.Connecting -> "Connecting to PC..."
-                            is ConnectionState.Disconnected -> "Disconnected: ${conn.reason}"
-                            ConnectionState.Unpaired -> "Not paired"
+                            is ConnectionState.Connected -> "Наблюдение за очередью — $phase"
+                            is ConnectionState.SearchingLan -> "Поиск ПК по Wi-Fi..."
+                            is ConnectionState.Connecting -> "Подключение к ПК..."
+                            is ConnectionState.Disconnected -> "Отключено: ${conn.reason}"
+                            ConnectionState.Unpaired -> "Не привязан"
                         }
                         val body = when (phase) {
-                            "Matchmaking" -> "Listening for match pop..."
-                            "ReadyCheck" -> "MATCH FOUND! Tap to accept or decline."
-                            "ChampSelect" -> "In Champion Select"
-                            else -> if (snap?.lcuConnected == true) "League Client connected" else "Waiting for League Client"
+                            "Matchmaking" -> "Ожидание найденного матча..."
+                            "ReadyCheck" -> "МАТЧ НАЙДЕН! Нажмите, чтобы принять или отклонить."
+                            "ChampSelect" -> "Выбор чемпиона"
+                            else -> if (snap?.lcuConnected == true) "Клиент League подключён" else "Ожидание клиента League"
                         }
 
                         val nm = getSystemService(NotificationManager::class.java)
@@ -123,10 +123,10 @@ class CompanionForegroundService : Service() {
 
         val statusChannel = NotificationChannel(
             STATUS_CHANNEL_ID,
-            "Queue Watch Status",
+            "Статус наблюдения за очередью",
             NotificationManager.IMPORTANCE_LOW
         ).apply {
-            description = "Keeps LAN connection alive while waiting for match pop or champion select"
+            description = "Поддерживает LAN-подключение в фоне во время поиска игры и выбора чемпиона"
         }
         nm.createNotificationChannel(statusChannel)
 
@@ -138,10 +138,10 @@ class CompanionForegroundService : Service() {
 
         val matchChannel = NotificationChannel(
             MATCH_FOUND_CHANNEL_ID,
-            "Match Found Alerts",
+            "Уведомления о найденном матче",
             NotificationManager.IMPORTANCE_HIGH
         ).apply {
-            description = "High-priority alerts when ReadyCheck pops"
+            description = "Срочные уведомления при срабатывании проверки готовности"
             enableVibration(true)
             vibrationPattern = longArrayOf(0, 350, 180, 450, 180, 600)
             setSound(soundUri, audioAttrs)
@@ -173,7 +173,7 @@ class CompanionForegroundService : Service() {
             .setContentText(body)
             .setOngoing(true)
             .setContentIntent(openIntent)
-            .addAction(0, "Stop", stopIntent)
+            .addAction(0, "Стоп", stopIntent)
             .build()
     }
 
@@ -191,8 +191,8 @@ class CompanionForegroundService : Service() {
 
         val notification = NotificationCompat.Builder(this, MATCH_FOUND_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("Match Found!")
-            .setContentText("Tap to accept or decline the Ready Check.")
+            .setContentTitle("Матч найден!")
+            .setContentText("Нажмите, чтобы принять или отклонить проверку готовности.")
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
