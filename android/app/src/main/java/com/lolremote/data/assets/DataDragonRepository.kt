@@ -97,11 +97,11 @@ class DataDragonRepository @Inject constructor(
 
     suspend fun loadAndRefresh() = withContext(Dispatchers.IO) {
         loadFromDisk()
-        runCatching {
+        try {
             val versionsJson = fetchUrl("https://ddragon.leagueoflegends.com/api/versions.json")
-                ?: return@runCatching
+                ?: return@withContext
             val versions = json.decodeFromString<List<String>>(versionsJson)
-            val latest = versions.firstOrNull() ?: return@runCatching
+            val latest = versions.firstOrNull() ?: return@withContext
 
             if (_patchVersion.value != latest || !champFile.exists() || !spellFile.exists()) {
                 val champRaw = fetchUrl(
@@ -118,6 +118,7 @@ class DataDragonRepository @Inject constructor(
                     parseAndPublish(champRaw, spellRaw)
                 }
             }
+        } catch (_: Exception) {
         }
     }
 
@@ -126,8 +127,9 @@ class DataDragonRepository @Inject constructor(
             _patchVersion.value = versionFile.readText().trim().ifBlank { _patchVersion.value }
         }
         if (champFile.exists() && spellFile.exists()) {
-            runCatching {
+            try {
                 parseAndPublish(champFile.readText(), spellFile.readText())
+            } catch (_: Exception) {
             }
         }
     }

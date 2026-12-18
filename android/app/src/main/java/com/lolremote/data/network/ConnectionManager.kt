@@ -263,7 +263,7 @@ class ConnectionManager @Inject constructor(
             .header("Authorization", "Bearer $token")
             .get()
             .build()
-        runCatching {
+        try {
             client.newCall(req).execute().use { resp ->
                 if (resp.isSuccessful) {
                     val body = resp.body.string()
@@ -272,6 +272,7 @@ class ConnectionManager @Inject constructor(
                     }
                 }
             }
+        } catch (_: Exception) {
         }
     }
 
@@ -345,17 +346,17 @@ class ConnectionManager @Inject constructor(
         when (env.type) {
             "STATE_SNAPSHOT" -> {
                 val payload = env.payload ?: return
-                runCatching {
-                    val snap = json.decodeFromJsonElement<StateSnapshotDto>(payload)
-                    val prevLcu = _snapshot.value?.lcuConnected ?: false
-                    _snapshot.value = snap
-                    if (snap.lcuConnected && !prevLcu) {
-                        val c = activeClient
-                        val u = activeBaseUrl
-                        val t = _pairedServer.value?.authToken
-                        if (c != null && u != null && t != null) {
-                            scope.launch { fetchPerksMetadata(c, u, t) }
-                        }
+                val snap = runCatching {
+                    json.decodeFromJsonElement<StateSnapshotDto>(payload)
+                }.getOrNull() ?: return
+                val prevLcu = _snapshot.value?.lcuConnected ?: false
+                _snapshot.value = snap
+                if (snap.lcuConnected && !prevLcu) {
+                    val c = activeClient
+                    val u = activeBaseUrl
+                    val t = _pairedServer.value?.authToken
+                    if (c != null && u != null && t != null) {
+                        scope.launch { fetchPerksMetadata(c, u, t) }
                     }
                 }
             }
@@ -376,15 +377,15 @@ class ConnectionManager @Inject constructor(
             "RUNES_UPDATE" -> {
                 val current = _snapshot.value ?: return
                 val payload = env.payload ?: return
-                runCatching {
-                    val upd = json.decodeFromJsonElement<RunesUpdateDto>(payload)
-                    _snapshot.value = current.copy(
-                        runePages = upd.runePages,
-                        currentRunePageId = upd.currentRunePageId,
-                        ownedPageCount = upd.ownedPageCount,
-                        maxRunePageCount = upd.maxRunePageCount
-                    )
-                }
+                val upd = runCatching {
+                    json.decodeFromJsonElement<RunesUpdateDto>(payload)
+                }.getOrNull() ?: return
+                _snapshot.value = current.copy(
+                    runePages = upd.runePages,
+                    currentRunePageId = upd.currentRunePageId,
+                    ownedPageCount = upd.ownedPageCount,
+                    maxRunePageCount = upd.maxRunePageCount
+                )
             }
             "PING" -> {
                 val pong = json.encodeToString(

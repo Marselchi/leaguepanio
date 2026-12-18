@@ -27,7 +27,10 @@ class LanDiscoveryManager(private val context: Context) {
             context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
         val multicastLock = wifiManager?.createMulticastLock("lolremote-nsd")?.apply {
             setReferenceCounted(false)
-            runCatching { acquire() }
+            try {
+                acquire()
+            } catch (_: Exception) {
+            }
         }
 
         return try {
@@ -37,12 +40,18 @@ class LanDiscoveryManager(private val context: Context) {
                         override fun onDiscoveryStarted(serviceType: String) {}
                         override fun onDiscoveryStopped(serviceType: String) {}
                         override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
-                            runCatching { manager.stopServiceDiscovery(this) }
+                            try {
+                                manager.stopServiceDiscovery(this)
+                            } catch (_: Exception) {
+                            }
                             if (cont.isActive) cont.resume(null)
                         }
 
                         override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
-                            runCatching { manager.stopServiceDiscovery(this) }
+                            try {
+                                manager.stopServiceDiscovery(this)
+                            } catch (_: Exception) {
+                            }
                         }
 
                         override fun onServiceLost(serviceInfo: NsdServiceInfo) {}
@@ -71,8 +80,9 @@ class LanDiscoveryManager(private val context: Context) {
                                             ?: return
                                         val port = resolved.port
                                         if (port > 0 && cont.isActive) {
-                                            runCatching {
+                                            try {
                                                 manager.stopServiceDiscovery(outerListener)
+                                            } catch (_: Exception) {
                                             }
                                             cont.resume(DiscoveredEndpoint(hostIp, port))
                                         }
@@ -82,26 +92,30 @@ class LanDiscoveryManager(private val context: Context) {
                         }
                     }
 
-                    runCatching {
+                    try {
                         manager.discoverServices(
                             "_lolremote._tcp.",
                             NsdManager.PROTOCOL_DNS_SD,
                             discoveryListener
                         )
-                    }.onFailure {
+                    } catch (_: Exception) {
                         if (cont.isActive) cont.resume(null)
                     }
 
                     cont.invokeOnCancellation {
-                        runCatching { manager.stopServiceDiscovery(discoveryListener) }
+                        try {
+                            manager.stopServiceDiscovery(discoveryListener)
+                        } catch (_: Exception) {
+                        }
                     }
                 }
             }
         } finally {
-            runCatching {
+            try {
                 if (multicastLock?.isHeld == true) {
                     multicastLock.release()
                 }
+            } catch (_: Exception) {
             }
         }
     }
