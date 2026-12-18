@@ -172,16 +172,16 @@ fn schedule_ui_and_tray_refresh(app: AppHandle) {
                 let _ = tray.set_icon(Some(make_tray_rgba_icon(color)));
                 let tooltip = if dto.connected_phones_count > 0 {
                     format!(
-                        "LoL LAN Компаньон — Телефон подключён ({})",
+                        "Luxcceptor — Телефон подключён ({})",
                         dto.gameflow_phase
                     )
                 } else if dto.lcu_connected {
                     format!(
-                        "LoL LAN Компаньон — Клиент League подключён ({})",
+                        "Luxcceptor — Клиент League подключён ({})",
                         dto.gameflow_phase
                     )
                 } else {
-                    "LoL LAN Компаньон — Ожидание клиента League".to_string()
+                    "Luxcceptor — Ожидание клиента League".to_string()
                 };
                 let _ = tray.set_tooltip(Some(tooltip));
             }
@@ -465,7 +465,7 @@ pub fn run() {
                 } else {
                     TrayColor::Gray
                 }))
-                .tooltip("LoL LAN Компаньон — Запуск...")
+                .tooltip("Luxcceptor — Запуск...")
                 .menu(&tray_menu)
                 .show_menu_on_left_click(false)
                 .on_tray_icon_event(|tray, event| {

@@ -2,6 +2,35 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
+pub struct LcuQueue {
+    #[serde(default)]
+    pub id: i64,
+    #[serde(default)]
+    pub game_mode: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(rename = "type", default)]
+    pub queue_type: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct LcuGameData {
+    #[serde(default)]
+    pub queue: LcuQueue,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct LcuGameflowSession {
+    #[serde(default)]
+    pub phase: String,
+    #[serde(default)]
+    pub game_data: LcuGameData,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, Default)]
+#[serde(rename_all = "camelCase")]
 pub struct LcuReadyCheck {
     #[serde(default)]
     pub state: String,
@@ -40,6 +69,10 @@ pub struct LcuChampSelectSession {
     pub trades: Vec<LcuSwap>,
     #[serde(default)]
     pub allow_duplicate_picks: bool,
+    #[serde(default)]
+    pub allow_rerolling: bool,
+    #[serde(default)]
+    pub rerolls_remaining: i32,
     #[serde(default)]
     pub is_custom_game: bool,
 }

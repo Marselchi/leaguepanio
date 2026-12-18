@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "LoL LAN Companion",
+  "productName": "Luxcceptor",
   "version": "0.1.0",
   "identifier": "com.lolremote.desktop",
   "build": {
@@ -14,7 +14,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "LoL LAN Компаньон",
+        "title": "Luxcceptor",
         "width": 430,
         "height": 580,
         "resizable": false,

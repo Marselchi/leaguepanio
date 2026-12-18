@@ -431,6 +431,13 @@ class ConnectionManager @Inject constructor(
             BenchSwapActionRequest(championId)
         )
 
+    suspend fun rerollChampion(): Result<Unit> =
+        sendAction(
+            method = "POST",
+            path = "/api/v1/actions/champ-select/reroll",
+            bodyJson = "{}"
+        )
+
     suspend fun selectRunePage(pageId: Long): Result<Unit> =
         sendAction(
             method = "PUT",

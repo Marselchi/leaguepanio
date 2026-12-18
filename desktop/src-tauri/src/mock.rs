@@ -1,3 +1,4 @@
+use crate::domain::champ_select::QueueMeta;
 use crate::domain::runes::{build_perks_metadata, PerksMetadataDto};
 use crate::domain::state::ActionError;
 use crate::lcu::models::{
@@ -8,6 +9,7 @@ use crate::lcu::models::{
 #[derive(Debug, Clone)]
 pub struct MockLcuState {
     pub gameflow_phase: String,
+    pub gameflow_queue: Option<QueueMeta>,
     pub ready_check: Option<LcuReadyCheck>,
     pub champ_select: Option<LcuChampSelectSession>,
     pub rune_pages: Vec<LcuRunePage>,
@@ -159,6 +161,7 @@ impl MockLcuState {
 
         Self {
             gameflow_phase: "Lobby".to_string(),
+            gameflow_queue: None,
             ready_check: None,
             champ_select: None,
             rune_pages: initial_pages,
@@ -197,7 +200,28 @@ impl MockLcuState {
                 self.enter_champ_select("BAN_PICK_PICK");
             }
             "ChampSelectFinalization" => {
+                self.gameflow_queue = Some(QueueMeta {
+                    queue_id: 420,
+                    game_mode: "CLASSIC".to_string(),
+                    queue_name: "Ranked Solo/Duo".to_string(),
+                });
                 self.enter_champ_select("FINALIZATION");
+            }
+            "ChampSelectAram" => {
+                self.gameflow_queue = Some(QueueMeta {
+                    queue_id: 450,
+                    game_mode: "ARAM".to_string(),
+                    queue_name: "ARAM".to_string(),
+                });
+                self.enter_champ_select("ARAM");
+            }
+            "ChampSelectMayhem" => {
+                self.gameflow_queue = Some(QueueMeta {
+                    queue_id: 2400,
+                    game_mode: "KIWI".to_string(),
+                    queue_name: "ARAM: Mayhem".to_string(),
+                });
+                self.enter_champ_select("MAYHEM");
             }
             "InProgress" | "Loading" => {
                 self.gameflow_phase = phase.to_string();
@@ -212,71 +236,90 @@ impl MockLcuState {
         self.gameflow_phase = "ChampSelect".to_string();
         self.ready_check = None;
 
+        let is_aram_mode = matches!(mode, "ARAM" | "MAYHEM");
         let (phase_label, ban_in_progress, ban_done, pick_in_progress, pick_done) = match mode {
             "PLANNING" => ("PLANNING", false, false, false, false),
             "BAN_PICK_BAN" => ("BAN_PICK", true, false, false, false),
             "BAN_PICK_PICK" => ("BAN_PICK", false, true, true, false),
-            "FINALIZATION" => ("FINALIZATION", false, true, false, true),
+            "FINALIZATION" | "ARAM" | "MAYHEM" => ("FINALIZATION", false, true, false, true),
             _ => ("BAN_PICK", true, false, false, false),
+        };
+
+        let sample_trades = if matches!(mode, "FINALIZATION" | "ARAM" | "MAYHEM") {
+            vec![LcuSwap {
+                id: 77,
+                cell_id: 0,
+                state: "AVAILABLE".to_string(),
+            }]
+        } else {
+            vec![]
         };
 
         self.champ_select = Some(LcuChampSelectSession {
             local_player_cell_id: 2,
-            actions: vec![
-                vec![LcuAction {
-                    id: 101,
-                    actor_cell_id: 2,
-                    champion_id: if ban_done { 105 } else { 0 },
-                    completed: ban_done,
-                    is_ally_action: true,
-                    is_in_progress: ban_in_progress,
-                    pick_turn: 1,
-                    action_type: "ban".to_string(),
-                }],
-                vec![LcuAction {
-                    id: 201,
-                    actor_cell_id: 2,
-                    champion_id: if pick_done { 157 } else { 0 },
-                    completed: pick_done,
-                    is_ally_action: true,
-                    is_in_progress: pick_in_progress,
-                    pick_turn: 2,
-                    action_type: "pick".to_string(),
-                }],
-            ],
-            bans: LcuBans {
-                my_team_bans: if ban_done { vec![105] } else { vec![] },
-                their_team_bans: vec![122],
-                num_bans: 10,
+            actions: if is_aram_mode {
+                vec![]
+            } else {
+                vec![
+                    vec![LcuAction {
+                        id: 101,
+                        actor_cell_id: 2,
+                        champion_id: if ban_done { 105 } else { 0 },
+                        completed: ban_done,
+                        is_ally_action: true,
+                        is_in_progress: ban_in_progress,
+                        pick_turn: 1,
+                        action_type: "ban".to_string(),
+                    }],
+                    vec![LcuAction {
+                        id: 201,
+                        actor_cell_id: 2,
+                        champion_id: if pick_done { 157 } else { 0 },
+                        completed: pick_done,
+                        is_ally_action: true,
+                        is_in_progress: pick_in_progress,
+                        pick_turn: 2,
+                        action_type: "pick".to_string(),
+                    }],
+                ]
             },
-            bench_enabled: false,
+            bans: LcuBans {
+                my_team_bans: if is_aram_mode || !ban_done { vec![] } else { vec![105] },
+                their_team_bans: if is_aram_mode { vec![] } else { vec![122] },
+                num_bans: if is_aram_mode { 0 } else { 10 },
+            },
+            bench_enabled: is_aram_mode,
             bench_champions: vec![],
-            bench_champion_ids: vec![],
+            bench_champion_ids: if is_aram_mode {
+                vec![22, 81, 412, 222]
+            } else {
+                vec![]
+            },
             my_team: vec![
                 LcuTeamMember {
                     cell_id: 0,
                     champion_id: 86,
-                    assigned_position: "top".to_string(),
+                    assigned_position: if is_aram_mode { String::new() } else { "top".to_string() },
                     spell1_id: 4,
-                    spell2_id: 12,
+                    spell2_id: if is_aram_mode { 32 } else { 12 },
                     team: 1,
                     ..Default::default()
                 },
                 LcuTeamMember {
                     cell_id: 1,
                     champion_id: 64,
-                    assigned_position: "jungle".to_string(),
+                    assigned_position: if is_aram_mode { String::new() } else { "jungle".to_string() },
                     spell1_id: 4,
-                    spell2_id: 11,
+                    spell2_id: if is_aram_mode { 32 } else { 11 },
                     team: 1,
                     ..Default::default()
                 },
                 LcuTeamMember {
                     cell_id: 2,
                     champion_id: if pick_done { 157 } else { 0 },
-                    assigned_position: "middle".to_string(),
+                    assigned_position: if is_aram_mode { String::new() } else { "middle".to_string() },
                     spell1_id: 4,
-                    spell2_id: 14,
+                    spell2_id: if is_aram_mode { 32 } else { 14 },
                     team: 1,
                     ..Default::default()
                 },
@@ -294,20 +337,26 @@ impl MockLcuState {
                 phase: phase_label.to_string(),
                 total_time_in_phase: 30_000,
             },
-            pick_order_swaps: vec![
-                LcuSwap {
-                    id: 55,
-                    cell_id: 0,
-                    state: "RECEIVED".to_string(),
-                },
-                LcuSwap {
-                    id: 56,
-                    cell_id: 1,
-                    state: "AVAILABLE".to_string(),
-                },
-            ],
-            trades: vec![],
+            pick_order_swaps: if is_aram_mode {
+                vec![]
+            } else {
+                vec![
+                    LcuSwap {
+                        id: 55,
+                        cell_id: 0,
+                        state: "RECEIVED".to_string(),
+                    },
+                    LcuSwap {
+                        id: 56,
+                        cell_id: 1,
+                        state: "AVAILABLE".to_string(),
+                    },
+                ]
+            },
+            trades: sample_trades,
             allow_duplicate_picks: false,
+            allow_rerolling: is_aram_mode,
+            rerolls_remaining: if is_aram_mode { 2 } else { 0 },
             is_custom_game: false,
         });
     }
@@ -463,6 +512,37 @@ impl MockLcuState {
                 .retain(|b| b.champion_id != champion_id);
             sess.bench_champion_ids.retain(|&id| id != champion_id);
             if prev > 0 {
+                sess.bench_champion_ids.push(prev);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn handle_reroll(&mut self) -> Result<(), ActionError> {
+        let pickable = self.pickable_champion_ids.clone();
+        let Some(sess) = &mut self.champ_select else {
+            return Err(ActionError::conflict("NOT_YOUR_TURN", "No active session"));
+        };
+        if sess.rerolls_remaining <= 0 {
+            return Err(ActionError::bad_request(
+                "INVALID_ACTION",
+                "No rerolls remaining",
+            ));
+        }
+        sess.rerolls_remaining -= 1;
+        if let Some(me) = sess
+            .my_team
+            .iter_mut()
+            .find(|m| m.cell_id == sess.local_player_cell_id)
+        {
+            let prev = me.champion_id;
+            if let Some(&next_champ) = pickable
+                .iter()
+                .find(|&&id| id != prev && !sess.bench_champion_ids.contains(&id))
+            {
+                me.champion_id = next_champ;
+            }
+            if prev > 0 && !sess.bench_champion_ids.contains(&prev) {
                 sess.bench_champion_ids.push(prev);
             }
         }

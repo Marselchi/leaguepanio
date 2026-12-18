@@ -168,6 +168,7 @@ private fun LoLRemoteRoot(viewModel: MainViewModel = hiltViewModel()) {
                             onUpdateSpells = viewModel::updateSummonerSpells,
                             onRespondSwap = viewModel::respondSwap,
                             onBenchSwap = viewModel::benchSwap,
+                            onReroll = viewModel::rerollChampion,
                             onOpenRunes = { backStack.add(RunesRoute) },
                             onDismissError = viewModel::clearError
                         )

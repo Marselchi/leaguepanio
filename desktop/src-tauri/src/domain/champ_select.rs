@@ -57,6 +57,17 @@ pub struct AvailableSwapDto {
     pub state: String,
 }
 
+fn default_true() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct QueueMeta {
+    pub queue_id: i64,
+    pub game_mode: String,
+    pub queue_name: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChampSelectDto {
@@ -64,6 +75,18 @@ pub struct ChampSelectDto {
     pub phase_end_time_ms: i64,
     pub bench_enabled: bool,
     pub bench_champion_ids: Vec<i64>,
+    #[serde(default)]
+    pub is_aram: bool,
+    #[serde(default)]
+    pub is_mayhem: bool,
+    #[serde(default = "default_true")]
+    pub runes_enabled: bool,
+    #[serde(default)]
+    pub rerolls_remaining: i32,
+    #[serde(default)]
+    pub game_mode: String,
+    #[serde(default)]
+    pub queue_name: String,
     pub local_player_cell_id: i64,
     pub local_player_action: Option<LocalPlayerActionDto>,
     pub my_team: Vec<TeamMemberDto>,
@@ -115,6 +138,14 @@ fn to_action_dto(a: &LcuAction) -> LocalPlayerActionDto {
 pub fn normalize_champ_select(
     session: &LcuChampSelectSession,
     now_ms: i64,
+) -> ChampSelectDto {
+    normalize_champ_select_with_queue(session, now_ms, None)
+}
+
+pub fn normalize_champ_select_with_queue(
+    session: &LcuChampSelectSession,
+    now_ms: i64,
+    queue: Option<&QueueMeta>,
 ) -> ChampSelectDto {
     let local_player_action = resolve_local_player_action(session);
 
@@ -186,11 +217,37 @@ pub fn normalize_champ_select(
         now_ms
     };
 
+    let game_mode = queue.map(|q| q.game_mode.clone()).unwrap_or_default();
+    let queue_name = queue.map(|q| q.queue_name.clone()).unwrap_or_default();
+    let queue_id = queue.map(|q| q.queue_id).unwrap_or(0);
+    let queue_name_lower = queue_name.to_lowercase();
+
+    let is_mayhem = game_mode.eq_ignore_ascii_case("KIWI")
+        || queue_id == 2400
+        || queue_name_lower.contains("mayhem")
+        || queue_name_lower.contains("безум");
+    let is_aram = session.bench_enabled
+        || is_mayhem
+        || game_mode.eq_ignore_ascii_case("ARAM")
+        || matches!(queue_id, 450 | 2400 | 3270);
+    let runes_enabled = !is_mayhem && !game_mode.eq_ignore_ascii_case("CHERRY");
+    let rerolls_remaining = if session.allow_rerolling || session.bench_enabled {
+        session.rerolls_remaining.max(0)
+    } else {
+        0
+    };
+
     ChampSelectDto {
         phase_name: session.timer.phase.clone(),
         phase_end_time_ms,
         bench_enabled: session.bench_enabled,
         bench_champion_ids,
+        is_aram,
+        is_mayhem,
+        runes_enabled,
+        rerolls_remaining,
+        game_mode,
+        queue_name,
         local_player_cell_id: session.local_player_cell_id,
         local_player_action,
         my_team,
@@ -492,5 +549,51 @@ mod tests {
             normalize_spell_selection(4, 11, 11, 4, true).unwrap(),
             (11, 4)
         );
+    }
+
+    #[test]
+    fn normalizes_aram_and_mayhem_with_trades() {
+        let mut sess = sample_session();
+        sess.actions.clear();
+        sess.bench_enabled = true;
+        sess.allow_rerolling = true;
+        sess.rerolls_remaining = 2;
+        sess.bench_champion_ids = vec![22, 81];
+        sess.trades = vec![crate::lcu::models::LcuSwap {
+            id: 77,
+            cell_id: 0,
+            state: "AVAILABLE".to_string(),
+        }];
+        sess.my_team.insert(
+            0,
+            LcuTeamMember {
+                cell_id: 0,
+                champion_id: 86,
+                ..Default::default()
+            },
+        );
+
+        let regular_aram = QueueMeta {
+            queue_id: 450,
+            game_mode: "ARAM".to_string(),
+            queue_name: "ARAM".to_string(),
+        };
+        let dto_reg = normalize_champ_select_with_queue(&sess, 1_700_000_000_000, Some(&regular_aram));
+        assert!(dto_reg.is_aram);
+        assert!(!dto_reg.is_mayhem);
+        assert!(dto_reg.runes_enabled);
+        assert_eq!(dto_reg.rerolls_remaining, 2);
+        assert_eq!(dto_reg.available_swaps.len(), 1);
+        assert_eq!(dto_reg.available_swaps[0].kind, "trade");
+
+        let mayhem = QueueMeta {
+            queue_id: 2400,
+            game_mode: "KIWI".to_string(),
+            queue_name: "ARAM: Mayhem".to_string(),
+        };
+        let dto_mayhem = normalize_champ_select_with_queue(&sess, 1_700_000_000_000, Some(&mayhem));
+        assert!(dto_mayhem.is_aram);
+        assert!(dto_mayhem.is_mayhem);
+        assert!(!dto_mayhem.runes_enabled);
     }
 }

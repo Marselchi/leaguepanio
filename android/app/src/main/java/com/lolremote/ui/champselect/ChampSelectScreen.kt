@@ -12,6 +12,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Casino
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Search
@@ -25,6 +26,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -71,6 +73,7 @@ fun ChampSelectScreen(
     onUpdateSpells: (Int, Int) -> Unit,
     onRespondSwap: (String, Long, String) -> Unit,
     onBenchSwap: (Int) -> Unit,
+    onReroll: () -> Unit = {},
     onOpenRunes: () -> Unit,
     onDismissError: () -> Unit
 ) {
@@ -146,9 +149,17 @@ fun ChampSelectScreen(
     }
 
     val selectedChamp = champions.firstOrNull { it.id == selectedChampId }
+    val champById = remember(champions) { champions.associateBy { it.id } }
     val activeRunePage = runePages.firstOrNull { it.id == currentRunePageId }
         ?: runePages.firstOrNull { it.isActive }
     val mySpells = champSelect.mySelection
+    val isAramMode = champSelect.isAram || champSelect.benchEnabled
+    val isMayhem = champSelect.isMayhem
+    val runesEnabled = champSelect.runesEnabled && !isMayhem
+    val myMember = champSelect.myTeam.firstOrNull { it.isLocalPlayer }
+    val myChampionId = (myMember?.championId ?: 0).takeIf { it > 0 }
+        ?: (mySpells?.championId ?: 0)
+    val myChampion = champById[myChampionId]
 
     Scaffold(
         bottomBar = {
@@ -159,7 +170,7 @@ fun ChampSelectScreen(
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (isMyTurn && selectedChamp != null) {
+                    if (!isAramMode && isMyTurn && selectedChamp != null) {
                         Button(
                             onClick = {
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -222,30 +233,54 @@ fun ChampSelectScreen(
                             }
                         }
 
-                        Surface(
-                            onClick = onOpenRunes,
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(44.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                        if (runesEnabled) {
+                            Surface(
+                                onClick = onOpenRunes,
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
                             ) {
-                                Text(
-                                    text = activeRunePage?.name ?: "Руны",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.labelLarge
-                                )
-                                Text(
-                                    text = "Изм.",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = HextechGold
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = activeRunePage?.name ?: "Руны",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.labelLarge
+                                    )
+                                    Text(
+                                        text = "Изм.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = HextechGold
+                                    )
+                                }
+                            }
+                        } else {
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(44.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Text(
+                                        text = "Без рун • Mayhem",
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }
@@ -278,10 +313,11 @@ fun ChampSelectScreen(
                 ) {
                     Column {
                         Text(
-                            text = if (isMyTurn) {
-                                if (isBanTurn) "ВАШ ХОД: БАН" else "ВАШ ХОД: ВЫБОР"
-                            } else {
-                                when (champSelect.phaseName) {
+                            text = when {
+                                isMayhem -> "ARAM: БЕЗУМИЕ"
+                                isAramMode -> "ARAM"
+                                isMyTurn -> if (isBanTurn) "ВАШ ХОД: БАН" else "ВАШ ХОД: ВЫБОР"
+                                else -> when (champSelect.phaseName) {
                                     "PLANNING" -> "ПЛАНИРОВАНИЕ"
                                     "BAN_PICK" -> "БАНЫ И ПИКИ"
                                     "FINALIZATION" -> "ПОДГОТОВКА"
@@ -290,10 +326,14 @@ fun ChampSelectScreen(
                                 }
                             },
                             fontWeight = FontWeight.Bold,
-                            color = if (isMyTurn) HextechGold else MaterialTheme.colorScheme.onSurface
+                            color = if (isMyTurn || isAramMode) HextechGold else MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = "Фаза: ${champSelect.phaseName}",
+                            text = if (champSelect.queueName.isNotBlank()) {
+                                "${champSelect.queueName} • ${champSelect.phaseName}"
+                            } else {
+                                "Фаза: ${champSelect.phaseName}"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -335,11 +375,28 @@ fun ChampSelectScreen(
                             .fillMaxWidth()
                             .padding(10.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
+                        val offerChampId = swap.championId ?: 0
+                        if (offerChampId > 0) {
+                            AsyncImage(
+                                model = ddragon.championIconUrl(offerChampId),
+                                contentDescription = champById[offerChampId]?.name,
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .border(1.dp, HextechGold, RoundedCornerShape(6.dp))
+                            )
+                        }
+                        val offerChampName = if (offerChampId > 0) {
+                            champById[offerChampId]?.name?.let { " ($it)" }.orEmpty()
+                        } else {
+                            ""
+                        }
                         Text(
                             text = "${swap.requesterLabel} предлагает ${
-                                if (swap.kind == "pickOrder") "обмен очередью пика" else "обмен чемпионами"
+                                if (swap.kind == "pickOrder") "обмен очередью пика"
+                                else "обмен чемпионами$offerChampName"
                             }",
                             style = MaterialTheme.typography.labelMedium,
                             modifier = Modifier.weight(1f)
@@ -423,84 +480,206 @@ fun ChampSelectScreen(
                 }
             }
 
-            // ARAM Bench Strip
-            if (champSelect.benchEnabled && champSelect.benchChampionIds.isNotEmpty()) {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(champSelect.benchChampionIds) { champId ->
-                        AsyncImage(
-                            model = ddragon.championIconUrl(champId),
-                            contentDescription = "Bench $champId",
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .border(1.dp, HextechGold, RoundedCornerShape(8.dp))
-                                .clickable { onBenchSwap(champId) }
-                        )
-                    }
-                }
-            }
-
-            // Search & Filter Chips
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = { Text("Поиск чемпиона...") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                items(ChampFilter.entries) { filter ->
-                    FilterChip(
-                        selected = activeFilter == filter,
-                        onClick = { activeFilter = filter },
-                        label = { Text(filter.label) }
-                    )
-                }
-            }
-
-            // Champion Grid
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(5),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.weight(1f)
-            ) {
-                items(filteredChamps, key = { it.id }) { champ ->
-                    val notPickableHere = !isBanTurn && pickableSet.isNotEmpty() && champ.id !in pickableSet
-                    val isUnavailable = champ.id in unavailableIds || notPickableHere
-                    val isSelected = champ.id == selectedChampId
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
+            if (isAramMode) {
+                // ARAM Hero Card (My Champion + Reroll button)
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, HextechGold.copy(alpha = 0.45f))
+                ) {
+                    Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .alpha(if (isUnavailable) 0.35f else 1f)
-                            .clickable(enabled = !isUnavailable) {
-                                selectedChampId = champ.id
-                                onHoverChampion(champ.id)
-                            }
-                            .padding(2.dp)
+                            .fillMaxWidth()
+                            .padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         AsyncImage(
-                            model = ddragon.championIconUrl(champ.id),
-                            contentDescription = champ.name,
+                            model = if (myChampionId > 0) ddragon.championIconUrl(myChampionId) else null,
+                            contentDescription = myChampion?.name,
                             modifier = Modifier
                                 .size(54.dp)
                                 .clip(RoundedCornerShape(8.dp))
                                 .background(MaterialTheme.colorScheme.surfaceVariant)
-                                .border(
-                                    width = if (isSelected) 2.dp else 1.dp,
-                                    color = if (isSelected) HextechGold else MaterialTheme.colorScheme.outlineVariant,
-                                    shape = RoundedCornerShape(8.dp)
+                                .border(1.5.dp, HextechGold, RoundedCornerShape(8.dp))
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Ваш чемпион",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = myChampion?.name ?: if (myChampionId > 0) "#$myChampionId" else "Загрузка...",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (isMayhem) {
+                                Text(
+                                    text = "Режим с аугментами (без рун)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ArcaneBlue
                                 )
-                        )
+                            }
+                        }
+                        if (champSelect.rerollsRemaining > 0) {
+                            FilledTonalButton(
+                                enabled = !busy,
+                                onClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onReroll()
+                                },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Casino,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text("Реролл (${champSelect.rerollsRemaining})")
+                            }
+                        }
+                    }
+                }
+
+                // ARAM Bench Grid
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                         Text(
-                            text = champ.name,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                            text = "Скамейка запасных ARAM (${champSelect.benchChampionIds.size})",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = HextechGold
                         )
+                        if (champSelect.benchChampionIds.isEmpty()) {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "Скамейка пока пуста — доступные для замены чемпионы появятся здесь после реролла или обмена.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        } else {
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(4),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxSize()
+                            ) {
+                                items(champSelect.benchChampionIds, key = { it }) { champId ->
+                                    val benchChamp = champById[champId]
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable(enabled = !busy) {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                onBenchSwap(champId)
+                                            }
+                                            .padding(4.dp)
+                                    ) {
+                                        AsyncImage(
+                                            model = ddragon.championIconUrl(champId),
+                                            contentDescription = benchChamp?.name ?: "Bench $champId",
+                                            modifier = Modifier
+                                                .size(58.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                                .border(1.5.dp, HextechGold, RoundedCornerShape(8.dp))
+                                        )
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            text = benchChamp?.name ?: "#$champId",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Search & Filter Chips (Summoner's Rift / Draft)
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Поиск чемпиона...") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(ChampFilter.entries) { filter ->
+                        FilterChip(
+                            selected = activeFilter == filter,
+                            onClick = { activeFilter = filter },
+                            label = { Text(filter.label) }
+                        )
+                    }
+                }
+
+                // Champion Grid
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(5),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    items(filteredChamps, key = { it.id }) { champ ->
+                        val notPickableHere = !isBanTurn && pickableSet.isNotEmpty() && champ.id !in pickableSet
+                        val isUnavailable = champ.id in unavailableIds || notPickableHere
+                        val isSelected = champ.id == selectedChampId
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .alpha(if (isUnavailable) 0.35f else 1f)
+                                .clickable(enabled = !isUnavailable) {
+                                    selectedChampId = champ.id
+                                    onHoverChampion(champ.id)
+                                }
+                                .padding(2.dp)
+                        ) {
+                            AsyncImage(
+                                model = ddragon.championIconUrl(champ.id),
+                                contentDescription = champ.name,
+                                modifier = Modifier
+                                    .size(54.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    .border(
+                                        width = if (isSelected) 2.dp else 1.dp,
+                                        color = if (isSelected) HextechGold else MaterialTheme.colorScheme.outlineVariant,
+                                        shape = RoundedCornerShape(8.dp)
+                                    )
+                            )
+                            Text(
+                                text = champ.name,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -512,7 +691,7 @@ fun ChampSelectScreen(
             spell1Id = mySpells?.spell1Id ?: 4,
             spell2Id = mySpells?.spell2Id ?: 14,
             smiteLocked = mySpells?.smiteLocked == true,
-            isAram = champSelect.benchEnabled,
+            isAram = isAramMode,
             spells = spells,
             ddragon = ddragon,
             onSelectSpells = onUpdateSpells,
@@ -567,9 +746,6 @@ private fun TeamColumn(
         members.forEach { m ->
             val champId = if (m.championId > 0) m.championId else m.championPickIntent
             val cellSwaps = if (m.isLocalPlayer) emptyList() else swapsByCell[m.cellId].orEmpty()
-            val primarySwap = cellSwaps.firstOrNull { it.state == "SENT" }
-                ?: cellSwaps.firstOrNull { it.kind == "pickOrder" }
-                ?: cellSwaps.firstOrNull()
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -606,29 +782,38 @@ private fun TeamColumn(
                         )
                     }
                 }
-                if (primarySwap != null && onRespondSwap != null) {
-                    val isSent = primarySwap.state == "SENT"
-                    Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = if (isSent) MaterialTheme.colorScheme.surfaceVariant else ArcaneBlue.copy(alpha = 0.22f),
-                        border = BorderStroke(
-                            1.dp,
-                            if (isSent) MaterialTheme.colorScheme.outlineVariant else ArcaneBlue
-                        ),
-                        modifier = Modifier.clickable(enabled = !busy) {
-                            onRespondSwap(
-                                primarySwap.kind,
-                                primarySwap.id,
-                                if (isSent) "cancel" else "request"
-                            )
+                if (cellSwaps.isNotEmpty() && onRespondSwap != null) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        cellSwaps.take(2).forEach { swapItem ->
+                            val isSent = swapItem.state.equals("SENT", ignoreCase = true)
+                            val label = when {
+                                isSent -> "Отм."
+                                swapItem.kind == "pickOrder" -> "Порядок"
+                                else -> "Чемп."
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = if (isSent) MaterialTheme.colorScheme.surfaceVariant else ArcaneBlue.copy(alpha = 0.22f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isSent) MaterialTheme.colorScheme.outlineVariant else ArcaneBlue
+                                ),
+                                modifier = Modifier.clickable(enabled = !busy) {
+                                    onRespondSwap(
+                                        swapItem.kind,
+                                        swapItem.id,
+                                        if (isSent) "cancel" else "request"
+                                    )
+                                }
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isSent) MaterialTheme.colorScheme.onSurfaceVariant else ArcaneBlue,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                )
+                            }
                         }
-                    ) {
-                        Text(
-                            text = if (isSent) "Отмена" else "Обмен",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isSent) MaterialTheme.colorScheme.onSurfaceVariant else ArcaneBlue,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                        )
                     }
                 }
             }

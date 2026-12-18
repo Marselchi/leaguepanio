@@ -63,7 +63,7 @@ fun PairingScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         Text(
-            text = "LoL LAN Компаньон",
+            text = "Luxcceptor",
             style = MaterialTheme.typography.headlineMedium,
             fontWeight = FontWeight.Bold,
             color = HextechGold

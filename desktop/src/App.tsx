@@ -259,7 +259,7 @@ export default function App() {
     <div className="app">
       <header className="header">
         <div className="title-group">
-          <h1 className="title">LoL LAN Компаньон</h1>
+          <h1 className="title">Luxcceptor</h1>
           {state?.mockMode && <span className="badge">MOCK LCU</span>}
         </div>
         <nav className="tabs">

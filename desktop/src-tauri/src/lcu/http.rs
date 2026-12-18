@@ -1,7 +1,7 @@
 use crate::lcu::lockfile::LcuCredentials;
 use crate::lcu::models::{
-    LcuChampSelectSession, LcuPerkInfo, LcuPerkStyle, LcuPerksInventory, LcuReadyCheck,
-    LcuRunePage,
+    LcuChampSelectSession, LcuGameflowSession, LcuPerkInfo, LcuPerkStyle, LcuPerksInventory,
+    LcuReadyCheck, LcuRunePage,
 };
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine;
@@ -243,6 +243,10 @@ impl LcuHttpClient {
         self.get_json("/lol-gameflow/v1/gameflow-phase").await
     }
 
+    pub async fn get_gameflow_session(&self) -> Result<LcuGameflowSession, LcuHttpError> {
+        self.get_json("/lol-gameflow/v1/session").await
+    }
+
     pub async fn get_ready_check(&self) -> Result<LcuReadyCheck, LcuHttpError> {
         self.get_json("/lol-matchmaking/v1/ready-check").await
     }
@@ -367,6 +371,11 @@ impl LcuHttpClient {
             "/lol-champ-select/v1/session/bench/swap/{champion_id}"
         ))
         .await
+    }
+
+    pub async fn reroll_champion(&self) -> Result<(), LcuHttpError> {
+        self.post_empty("/lol-champ-select/v1/session/my-selection/reroll")
+            .await
     }
 
     pub async fn select_rune_page(&self, page_id: i64) -> Result<(), LcuHttpError> {

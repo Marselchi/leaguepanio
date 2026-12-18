@@ -1,6 +1,6 @@
 use crate::domain::champ_select::{
-    normalize_champ_select, normalize_spell_selection, resolve_local_player_action,
-    validate_lock_action, ChampSelectDto,
+    normalize_champ_select_with_queue, normalize_spell_selection, resolve_local_player_action,
+    validate_lock_action, ChampSelectDto, QueueMeta,
 };
 use crate::domain::runes::{
     build_perks_metadata, choose_page_to_delete, validate_rune_selection, PerksMetadataDto,
@@ -141,6 +141,7 @@ pub struct ApplyRunePageInput {
 pub struct InternalState {
     pub lcu_connected: bool,
     pub gameflow_phase: String,
+    pub gameflow_queue: Option<QueueMeta>,
     pub ready_check: Option<LcuReadyCheck>,
     pub ready_check_observed_at: Option<Instant>,
     pub champ_select_raw: Option<LcuChampSelectSession>,
@@ -184,7 +185,11 @@ impl InternalState {
             adjusted.timer.adjusted_time_left_in_phase =
                 (adjusted.timer.adjusted_time_left_in_phase - elapsed).max(0);
         }
-        let mut dto = normalize_champ_select(&adjusted, now_epoch_ms());
+        let mut dto = normalize_champ_select_with_queue(
+            &adjusted,
+            now_epoch_ms(),
+            self.gameflow_queue.as_ref(),
+        );
         if self.champ_select_phase_end_ms > 0 {
             dto.phase_end_time_ms = self.champ_select_phase_end_ms;
         }
@@ -591,6 +596,45 @@ impl AppBridge {
             .map_err(ActionError::from_lcu)
     }
 
+    pub async fn action_reroll(&self) -> Result<(), ActionError> {
+        let client_opt = self.check_write_allowed().await?;
+        {
+            let st = self.state.read().await;
+            if st.gameflow_phase != "ChampSelect" {
+                return Err(ActionError::conflict(
+                    "NOT_YOUR_TURN",
+                    "Not in ChampSelect",
+                ));
+            }
+            let Some(cs) = &st.champ_select_raw else {
+                return Err(ActionError::conflict(
+                    "NOT_YOUR_TURN",
+                    "Not in ChampSelect",
+                ));
+            };
+            if cs.rerolls_remaining <= 0 {
+                return Err(ActionError::bad_request(
+                    "INVALID_ACTION",
+                    "No rerolls remaining",
+                ));
+            }
+        }
+
+        if let Some(mock) = &self.mock_state {
+            let mut m = mock.lock().await;
+            m.handle_reroll()?;
+            drop(m);
+            self.sync_from_mock().await;
+            return Ok(());
+        }
+
+        let client = client_opt.ok_or_else(ActionError::disconnected)?;
+        client
+            .reroll_champion()
+            .await
+            .map_err(ActionError::from_lcu)
+    }
+
     pub async fn action_select_rune_page(&self, page_id: i64) -> Result<(), ActionError> {
         let client_opt = self.check_write_allowed().await?;
 
@@ -782,6 +826,7 @@ impl AppBridge {
         let mut st = self.state.write().await;
         st.lcu_connected = true;
         st.gameflow_phase = m.gameflow_phase.clone();
+        st.gameflow_queue = m.gameflow_queue.clone();
         st.ready_check = m.ready_check.clone();
         st.ready_check_observed_at = Some(now_inst);
         st.champ_select_phase_end_ms = m
@@ -931,6 +976,7 @@ async fn hydrate_snapshot(bridge: &Arc<AppBridge>, client: &LcuHttpClient) -> bo
         }
         return false;
     };
+    let gf_session = client.get_gameflow_session().await.ok();
     let ready_check = client.get_ready_check().await.ok();
     let champ_select = if phase == "ChampSelect" {
         client.get_champ_select_session().await.ok()
@@ -959,6 +1005,11 @@ async fn hydrate_snapshot(bridge: &Arc<AppBridge>, client: &LcuHttpClient) -> bo
     let mut st = bridge.state.write().await;
     st.lcu_connected = true;
     st.gameflow_phase = phase;
+    st.gameflow_queue = gf_session.map(|g| QueueMeta {
+        queue_id: g.game_data.queue.id,
+        game_mode: g.game_data.queue.game_mode,
+        queue_name: g.game_data.queue.name,
+    });
     st.ready_check = ready_check;
     st.ready_check_observed_at = Some(now_inst);
     st.champ_select_phase_end_ms = champ_select
@@ -1021,6 +1072,7 @@ async fn handle_lcu_ws_event(
                 }
             }
             if entered_champ_select {
+                let gf_session = client.get_gameflow_session().await.ok();
                 let pickable = client.get_pickable_champion_ids().await.unwrap_or_default();
                 let bannable = client.get_bannable_champion_ids().await.unwrap_or_default();
                 let sess = client.get_champ_select_session().await.ok();
@@ -1028,6 +1080,13 @@ async fn handle_lcu_ws_event(
                 let current_page_obj = client.get_current_rune_page().await.ok();
                 let now = now_epoch_ms();
                 let mut st = bridge.state.write().await;
+                if let Some(gf) = gf_session {
+                    st.gameflow_queue = Some(QueueMeta {
+                        queue_id: gf.game_data.queue.id,
+                        game_mode: gf.game_data.queue.game_mode,
+                        queue_name: gf.game_data.queue.name,
+                    });
+                }
                 st.pickable_champion_ids = pickable;
                 st.bannable_champion_ids = bannable;
                 if let Some(pages) = raw_pages {

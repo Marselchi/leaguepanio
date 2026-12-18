@@ -319,6 +319,13 @@ async fn handle_bench_swap(
     }
 }
 
+async fn handle_reroll(State(state): State<LanServerState>) -> Response {
+    match state.bridge.action_reroll().await {
+        Ok(()) => (StatusCode::OK, Json(OkResponse { ok: true })).into_response(),
+        Err(err) => action_error_response(err),
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SelectRunePageReq {
@@ -510,6 +517,7 @@ pub fn build_router(state: LanServerState) -> Router {
             "/api/v1/actions/champ-select/bench-swap",
             post(handle_bench_swap),
         )
+        .route("/api/v1/actions/champ-select/reroll", post(handle_reroll))
         .route("/api/v1/actions/runes/select", put(handle_select_rune_page))
         .route("/api/v1/actions/runes/apply", post(handle_apply_rune_page))
         .route("/api/v1/ws", get(handle_ws_upgrade))

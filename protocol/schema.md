@@ -264,6 +264,16 @@ Swap with an ARAM bench champion (`benchEnabled == true`).
 
 ---
 
+### 4.10 `POST /api/v1/actions/champ-select/reroll`
+
+Reroll the current champion in ARAM (`rerollsRemaining > 0`).
+
+**Request:** `{}`
+
+**Response (`200 OK`):** `{ "ok": true }`
+
+---
+
 ### 4.10 `PUT /api/v1/actions/runes/select`
 
 Switch the active rune page on the League Client (custom or Riot preset).

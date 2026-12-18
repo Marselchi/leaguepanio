@@ -173,6 +173,14 @@ class MainViewModel @Inject constructor(
         }
     }
 
+    fun rerollChampion() {
+        viewModelScope.launch {
+            _actionInFlight.value = true
+            connectionManager.rerollChampion()
+            _actionInFlight.value = false
+        }
+    }
+
     fun selectRunePage(pageId: Long) {
         viewModelScope.launch {
             _actionInFlight.value = true
