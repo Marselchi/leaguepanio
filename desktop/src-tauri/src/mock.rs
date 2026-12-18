@@ -128,6 +128,7 @@ impl MockLcuState {
                 is_editable: true,
                 is_active: true,
                 is_valid: true,
+                is_temporary: false,
                 current: true,
             },
             LcuRunePage {
@@ -137,8 +138,21 @@ impl MockLcuState {
                 sub_style_id: 8200,
                 selected_perk_ids: vec![8010, 9111, 9104, 8014, 8226, 8210, 5005, 5008, 5001],
                 is_editable: false,
-                is_active: false,
+                is_active: true,
                 is_valid: true,
+                is_temporary: false,
+                current: false,
+            },
+            LcuRunePage {
+                id: -101,
+                name: "Рекомендованная: Ясуо".into(),
+                primary_style_id: 8000,
+                sub_style_id: 8200,
+                selected_perk_ids: vec![8008, 9111, 9104, 8299, 8226, 8210, 5005, 5008, 5001],
+                is_editable: false,
+                is_active: true,
+                is_valid: true,
+                is_temporary: true,
                 current: false,
             },
         ];
@@ -497,6 +511,7 @@ impl MockLcuState {
             is_editable: true,
             is_active: true,
             is_valid: true,
+            is_temporary: false,
             current: true,
         });
         self.current_rune_page_id = Some(new_id);

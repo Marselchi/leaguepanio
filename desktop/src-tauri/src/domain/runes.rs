@@ -23,8 +23,8 @@ impl From<&LcuRunePage> for RunePageDto {
             primary_style_id: p.primary_style_id,
             sub_style_id: p.sub_style_id,
             selected_perk_ids: p.selected_perk_ids.clone(),
-            is_editable: p.is_editable,
-            is_active: p.is_active || p.current,
+            is_editable: p.is_editable && !p.is_temporary,
+            is_active: p.current,
             is_valid: p.is_valid,
         }
     }
@@ -205,21 +205,24 @@ pub fn choose_page_to_delete(
             .iter()
             .find(|p| p.id == target_id)
             .ok_or_else(|| format!("Target rune page {target_id} was not found"))?;
-        if !target.is_editable {
+        if !target.is_editable || target.is_temporary {
             return Err(
-                "Cannot overwrite a Riot preset rune page (isEditable == false)".to_string(),
+                "Cannot overwrite a Riot preset or temporary rune page".to_string(),
             );
         }
         return Ok(Some(target_id));
     }
 
-    let editable_count = pages.iter().filter(|p| p.is_editable).count() as u32;
+    let editable_count = pages
+        .iter()
+        .filter(|p| p.is_editable && !p.is_temporary)
+        .count() as u32;
     if can_add_custom_page && editable_count < owned_page_count {
         return Ok(None);
     }
 
     // Slots full: recycle an existing editable page (never a preset!)
-    if let Some(editable) = pages.iter().find(|p| p.is_editable) {
+    if let Some(editable) = pages.iter().find(|p| p.is_editable && !p.is_temporary) {
         return Ok(Some(editable.id));
     }
 

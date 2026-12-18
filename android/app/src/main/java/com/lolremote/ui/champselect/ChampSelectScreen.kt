@@ -135,7 +135,8 @@ fun ChampSelectScreen(
                 champ.nameEn.contains(q, ignoreCase = true) ||
                 champ.keyString.contains(q, ignoreCase = true)
             val matchesOwned = when {
-                activeFilter == ChampFilter.OWNED && pickableSet.isNotEmpty() -> champ.id in pickableSet
+                activeFilter == ChampFilter.ALL -> !isBanTurn || bannableSet.isEmpty() || champ.id in bannableSet
+                activeFilter == ChampFilter.OWNED -> pickableSet.isEmpty() || champ.id in pickableSet
                 allowedSet.isNotEmpty() -> champ.id in allowedSet
                 else -> true
             }
@@ -467,7 +468,8 @@ fun ChampSelectScreen(
                 modifier = Modifier.weight(1f)
             ) {
                 items(filteredChamps, key = { it.id }) { champ ->
-                    val isUnavailable = champ.id in unavailableIds
+                    val notPickableHere = !isBanTurn && pickableSet.isNotEmpty() && champ.id !in pickableSet
+                    val isUnavailable = champ.id in unavailableIds || notPickableHere
                     val isSelected = champ.id == selectedChampId
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,

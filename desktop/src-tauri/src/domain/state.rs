@@ -606,7 +606,27 @@ impl AppBridge {
         client
             .select_rune_page(page_id)
             .await
-            .map_err(ActionError::from_lcu)
+            .map_err(ActionError::from_lcu)?;
+
+        let update = {
+            let mut st = self.state.write().await;
+            st.current_rune_page_id = Some(page_id);
+            for p in &mut st.rune_pages_raw {
+                let active = p.id == page_id;
+                p.current = active;
+                p.is_active = active;
+            }
+            RunesUpdateDto {
+                rune_pages: st.rune_pages_raw.iter().map(RunePageDto::from).collect(),
+                current_rune_page_id: st.current_rune_page_id,
+                owned_page_count: st.owned_page_count,
+                max_rune_page_count: st.max_rune_page_count,
+            }
+        };
+        if let Ok(val) = serde_json::to_value(update) {
+            self.emit_event("RUNES_UPDATE", val);
+        }
+        Ok(())
     }
 
     pub async fn action_apply_rune_page(
@@ -927,8 +947,9 @@ async fn hydrate_snapshot(bridge: &Arc<AppBridge>, client: &LcuHttpClient) -> bo
     } else {
         Vec::new()
     };
-    let rune_pages = client.get_rune_pages().await.unwrap_or_default();
-    let current_page = client.get_current_rune_page().await.ok().map(|p| p.id);
+    let raw_pages = client.get_rune_pages().await.unwrap_or_default();
+    let current_page_obj = client.get_current_rune_page().await.ok();
+    let (rune_pages, current_page) = merge_rune_pages_with_current(raw_pages, current_page_obj);
     let inv = client.get_perks_inventory().await.ok();
     let styles = client.get_perk_styles().await.unwrap_or_default();
     let perks = client.get_perks().await.unwrap_or_default();
@@ -1003,10 +1024,23 @@ async fn handle_lcu_ws_event(
                 let pickable = client.get_pickable_champion_ids().await.unwrap_or_default();
                 let bannable = client.get_bannable_champion_ids().await.unwrap_or_default();
                 let sess = client.get_champ_select_session().await.ok();
+                let raw_pages = client.get_rune_pages().await.ok();
+                let current_page_obj = client.get_current_rune_page().await.ok();
                 let now = now_epoch_ms();
                 let mut st = bridge.state.write().await;
                 st.pickable_champion_ids = pickable;
                 st.bannable_champion_ids = bannable;
+                if let Some(pages) = raw_pages {
+                    let (merged, current_id) =
+                        merge_rune_pages_with_current(pages, current_page_obj);
+                    st.rune_pages_raw = merged;
+                    st.current_rune_page_id = current_id.or(st.current_rune_page_id);
+                } else if let Some(curr) = current_page_obj {
+                    let existing = std::mem::take(&mut st.rune_pages_raw);
+                    let (merged, current_id) = merge_rune_pages_with_current(existing, Some(curr));
+                    st.rune_pages_raw = merged;
+                    st.current_rune_page_id = current_id;
+                }
                 if let Some(s) = sess {
                     st.champ_select_phase_end_ms =
                         now + s.timer.adjusted_time_left_in_phase.max(0);
@@ -1046,7 +1080,15 @@ async fn handle_lcu_ws_event(
         LcuWsEvent::RunePages(pages) => {
             let update = {
                 let mut st = bridge.state.write().await;
-                st.rune_pages_raw = pages;
+                let prev_current_obj = st
+                    .current_rune_page_id
+                    .and_then(|cid| st.rune_pages_raw.iter().find(|p| p.id == cid).cloned())
+                    .filter(|p| p.is_temporary || p.id <= 0);
+                let (merged, current_id) = merge_rune_pages_with_current(pages, prev_current_obj);
+                st.rune_pages_raw = merged;
+                if current_id.is_some() {
+                    st.current_rune_page_id = current_id;
+                }
                 RunesUpdateDto {
                     rune_pages: st.rune_pages_raw.iter().map(RunePageDto::from).collect(),
                     current_rune_page_id: st.current_rune_page_id,
@@ -1061,13 +1103,10 @@ async fn handle_lcu_ws_event(
         LcuWsEvent::CurrentRunePage(page_opt) => {
             let update = {
                 let mut st = bridge.state.write().await;
-                let active_id = page_opt.map(|p| p.id);
-                st.current_rune_page_id = active_id;
-                for p in &mut st.rune_pages_raw {
-                    let active = Some(p.id) == active_id;
-                    p.is_active = active;
-                    p.current = active;
-                }
+                let existing = std::mem::take(&mut st.rune_pages_raw);
+                let (merged, current_id) = merge_rune_pages_with_current(existing, page_opt);
+                st.rune_pages_raw = merged;
+                st.current_rune_page_id = current_id;
                 RunesUpdateDto {
                     rune_pages: st.rune_pages_raw.iter().map(RunePageDto::from).collect(),
                     current_rune_page_id: st.current_rune_page_id,
@@ -1080,6 +1119,32 @@ async fn handle_lcu_ws_event(
             }
         }
     }
+}
+
+fn merge_rune_pages_with_current(
+    mut pages: Vec<LcuRunePage>,
+    current: Option<LcuRunePage>,
+) -> (Vec<LcuRunePage>, Option<i64>) {
+    if let Some(ref curr) = current {
+        if let Some(existing) = pages.iter_mut().find(|p| p.id == curr.id) {
+            *existing = curr.clone();
+        } else if !curr.name.is_empty() || !curr.selected_perk_ids.is_empty() {
+            pages.insert(0, curr.clone());
+        }
+    }
+
+    let current_id = current
+        .as_ref()
+        .map(|c| c.id)
+        .or_else(|| pages.iter().find(|p| p.current).map(|p| p.id));
+
+    for p in &mut pages {
+        let active = Some(p.id) == current_id;
+        p.current = active;
+        p.is_active = active;
+    }
+
+    (pages, current_id)
 }
 
 #[cfg(test)]
@@ -1112,5 +1177,44 @@ mod tests {
         let err2 = bridge.action_ready_check("accept").await.unwrap_err();
         assert_eq!(err2.status, 409);
         assert_eq!(err2.code, "IN_GAME_LOCKED");
+    }
+
+    #[test]
+    fn merges_recommended_current_page_and_resets_active_flags() {
+        let pages = vec![
+            LcuRunePage {
+                id: 10,
+                name: "Custom 1".into(),
+                is_editable: true,
+                is_active: true,
+                current: true,
+                ..Default::default()
+            },
+            LcuRunePage {
+                id: 50,
+                name: "Preset".into(),
+                is_editable: false,
+                is_active: true,
+                current: false,
+                ..Default::default()
+            },
+        ];
+        let recommended = LcuRunePage {
+            id: -1,
+            name: "Рекомендованная".into(),
+            is_editable: false,
+            is_temporary: true,
+            current: true,
+            selected_perk_ids: vec![8005],
+            ..Default::default()
+        };
+
+        let (merged, curr_id) = merge_rune_pages_with_current(pages, Some(recommended));
+        assert_eq!(curr_id, Some(-1));
+        assert_eq!(merged.len(), 3);
+        assert_eq!(merged[0].id, -1);
+        assert!(merged[0].current && merged[0].is_active);
+        assert!(!merged[1].current && !merged[1].is_active);
+        assert!(!merged[2].current && !merged[2].is_active);
     }
 }

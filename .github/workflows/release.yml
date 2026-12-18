@@ -39,6 +39,14 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Anti-Cheat Static Safety Audit
+        run: |
+          if grep -rnE "OpenProcess|ReadProcessMemory|WriteProcessMemory|CreateRemoteThread|SendInput|wmic|SetWindowsHookEx" \
+            desktop/src-tauri/src desktop/src android/app/src; then
+            echo "Forbidden Win32 or automation API detected!"
+            exit 1
+          fi
+
       - name: Determine tag and changed components
         id: meta
         run: |

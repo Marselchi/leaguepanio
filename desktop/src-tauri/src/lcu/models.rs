@@ -150,6 +150,8 @@ pub struct LcuRunePage {
     #[serde(default)]
     pub is_valid: bool,
     #[serde(default)]
+    pub is_temporary: bool,
+    #[serde(default)]
     pub current: bool,
 }
 

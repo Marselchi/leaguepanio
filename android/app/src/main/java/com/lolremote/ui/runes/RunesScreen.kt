@@ -1,19 +1,25 @@
 package com.lolremote.ui.runes
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -21,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -33,6 +40,14 @@ import com.lolremote.data.storage.LocalRunePreset
 import com.lolremote.ui.theme.ArcaneBlue
 import com.lolremote.ui.theme.EmeraldGreen
 import com.lolremote.ui.theme.HextechGold
+import kotlinx.coroutines.launch
+
+private data class RuneDraftBaseline(
+    val name: String,
+    val primaryStyleId: Int,
+    val subStyleId: Int,
+    val selectedPerkIds: List<Int>
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -57,7 +72,9 @@ fun RunesScreen(
 
     val ddStylesById = remember(ddStyles) { ddStyles.associateBy { it.id } }
     val styles = remember(perksMetadata, ddStyles) {
-        val rawStyles = perksMetadata?.styles?.takeIf { it.isNotEmpty() } ?: ddStyles
+        val rawStyles = ddStyles.takeIf { it.size >= 5 }
+            ?: perksMetadata?.styles?.takeIf { it.isNotEmpty() }
+            ?: ddStyles
         rawStyles.map { style ->
             val ddStyle = ddStylesById[style.id]
             style.copy(
@@ -84,19 +101,34 @@ fun RunesScreen(
         }
     }
 
-    // Editor state initialized from active page or first available styles
-    val activePage = runePages.firstOrNull { it.id == currentRunePageId } ?: runePages.firstOrNull()
-    var editorName by remember(activePage?.id) {
-        mutableStateOf(activePage?.name?.takeIf { activePage.isEditable } ?: "Mobile Page")
+    val activePage = runePages.firstOrNull { it.id == currentRunePageId }
+        ?: runePages.firstOrNull { it.isActive }
+        ?: runePages.firstOrNull()
+
+    var resetNonce by remember { mutableIntStateOf(0) }
+    val activeKey = remember(activePage?.id, activePage?.name, activePage?.primaryStyleId, activePage?.subStyleId, activePage?.selectedPerkIds, styles.size, resetNonce) {
+        listOf(
+            activePage?.id,
+            activePage?.name,
+            activePage?.primaryStyleId,
+            activePage?.subStyleId,
+            activePage?.selectedPerkIds,
+            styles.size,
+            resetNonce
+        )
     }
-    var primaryStyleId by remember(styles, activePage?.id) {
+
+    var editorName by remember(activeKey) {
+        mutableStateOf(activePage?.name?.takeIf { activePage.isEditable } ?: "Мобильная страница")
+    }
+    var primaryStyleId by remember(activeKey) {
         mutableIntStateOf(
             activePage?.primaryStyleId?.takeIf { id -> styles.any { it.id == id } }
                 ?: styles.firstOrNull()?.id
                 ?: 8000
         )
     }
-    var subStyleId by remember(styles, activePage?.id) {
+    var subStyleId by remember(activeKey) {
         mutableIntStateOf(
             activePage?.subStyleId?.takeIf { id -> id != primaryStyleId && styles.any { it.id == id } }
                 ?: styles.firstOrNull { it.id != primaryStyleId }?.id
@@ -107,15 +139,46 @@ fun RunesScreen(
     val primaryStyle = styles.firstOrNull { it.id == primaryStyleId }
     val subStyle = styles.firstOrNull { it.id == subStyleId }
 
-    var primarySlots by remember(primaryStyle, activePage?.id) {
+    var primarySlots by remember(primaryStyle, activeKey) {
         mutableStateOf(defaultPrimarySlots(primaryStyle, activePage))
     }
-    var secondaryPicks by remember(subStyle, activePage?.id) {
+    var secondaryPicks by remember(subStyle, activeKey) {
         mutableStateOf(defaultSecondaryPicks(subStyle, activePage))
     }
-    var shardSelections by remember(primaryStyle, activePage?.id) {
+    var shardSelections by remember(primaryStyle, activeKey) {
         mutableStateOf(defaultShards(primaryStyle, activePage))
     }
+
+    val baseline = remember(activeKey) {
+        val initPrimaryStyle = styles.firstOrNull { it.id == primaryStyleId }
+        val initSubStyle = styles.firstOrNull { it.id == subStyleId }
+        RuneDraftBaseline(
+            name = (activePage?.name?.takeIf { activePage.isEditable } ?: "Мобильная страница").trim(),
+            primaryStyleId = primaryStyleId,
+            subStyleId = subStyleId,
+            selectedPerkIds = defaultPrimarySlots(initPrimaryStyle, activePage) +
+                defaultSecondaryPicks(initSubStyle, activePage).map { it.perkId } +
+                defaultShards(initPrimaryStyle, activePage)
+        )
+    }
+
+    val assembledIds = primarySlots + secondaryPicks.map { it.perkId } + shardSelections
+    val canApply = primarySlots.size == 4 &&
+        primarySlots.all { it > 0 } &&
+        secondaryPicks.size == 2 &&
+        shardSelections.size == 3 &&
+        shardSelections.all { it > 0 }
+    val hasUnsavedChanges = remember(editorName, primaryStyleId, subStyleId, assembledIds, baseline, styles.size) {
+        styles.isNotEmpty() && (
+            editorName.trim() != baseline.name ||
+                primaryStyleId != baseline.primaryStyleId ||
+                subStyleId != baseline.subStyleId ||
+                assembledIds != baseline.selectedPerkIds
+            )
+    }
+
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
+    val coroutineScope = rememberCoroutineScope()
 
     Scaffold(
         topBar = {
@@ -127,6 +190,102 @@ fun RunesScreen(
                     }
                 }
             )
+        },
+        bottomBar = {
+            if (selectedTab == 1 && styles.isNotEmpty()) {
+                Surface(
+                    tonalElevation = 6.dp,
+                    shadowElevation = 8.dp,
+                    color = MaterialTheme.colorScheme.surface,
+                    border = if (hasUnsavedChanges) {
+                        BorderStroke(1.dp, HextechGold.copy(alpha = 0.7f))
+                    } else {
+                        BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                    }
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        AnimatedVisibility(visible = hasUnsavedChanges) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.WarningAmber,
+                                        contentDescription = null,
+                                        tint = HextechGold,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Есть несохранённые изменения — примените страницу",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = HextechGold
+                                    )
+                                }
+                                TextButton(
+                                    onClick = { resetNonce++ },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.Refresh,
+                                        contentDescription = "Сбросить",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Сброс", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            OutlinedButton(
+                                enabled = canApply,
+                                onClick = {
+                                    onSaveLocalPreset(
+                                        editorName,
+                                        primaryStyleId,
+                                        subStyleId,
+                                        assembledIds
+                                    )
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("В пресет")
+                            }
+                            Button(
+                                enabled = canApply && !busy,
+                                onClick = {
+                                    val editableTarget = activePage?.takeIf { it.isEditable }?.id
+                                    onApplyRunePage(
+                                        editableTarget,
+                                        editorName,
+                                        primaryStyleId,
+                                        subStyleId,
+                                        assembledIds
+                                    )
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(if (hasUnsavedChanges) "Сохранить" else "Применить")
+                            }
+                        }
+                    }
+                }
+            }
         }
     ) { padding ->
         Column(
@@ -143,7 +302,7 @@ fun RunesScreen(
                 Tab(
                     selected = selectedTab == 1,
                     onClick = { selectedTab = 1 },
-                    text = { Text("Редактор") }
+                    text = { Text(if (hasUnsavedChanges) "Редактор *" else "Редактор") }
                 )
             }
 
@@ -189,7 +348,21 @@ fun RunesScreen(
                         }
                     } else {
                         items(runePages, key = { it.id }) { page ->
-                            val isActive = page.id == currentRunePageId || page.isActive
+                            val isActive = if (currentRunePageId != null) {
+                                page.id == currentRunePageId
+                            } else {
+                                page.isActive
+                            }
+                            val keystoneId = page.selectedPerkIds.firstOrNull() ?: 0
+                            val keystoneInfo = perksMap[keystoneId]
+                            val styleInfo = ddStylesById[page.primaryStyleId]
+                            val badgeText = when {
+                                page.isEditable -> "Своя страница"
+                                page.id < 0 || page.name.contains("рекоменд", ignoreCase = true) ||
+                                    page.name.contains("recommended", ignoreCase = true) ->
+                                    "Рекомендованная страница"
+                                else -> "Пресет Riot"
+                            }
                             Surface(
                                 onClick = { onSelectClientPage(page.id) },
                                 shape = RoundedCornerShape(10.dp),
@@ -202,10 +375,20 @@ fun RunesScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(14.dp),
+                                        .padding(12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
+                                    AsyncImage(
+                                        model = (keystoneInfo?.iconPath ?: styleInfo?.iconPath)?.let {
+                                            ddragon.perkIconUrl(it)
+                                        },
+                                        contentDescription = page.name,
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    )
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = page.name,
@@ -214,7 +397,7 @@ fun RunesScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = if (page.isEditable) "Своя страница" else "Пресет Riot (только чтение)",
+                                            text = badgeText,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -265,13 +448,13 @@ fun RunesScreen(
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(preset.name, fontWeight = FontWeight.SemiBold)
                                         Text(
-                                            text = "9 рун сохранено локально",
+                                            text = "ID: ${preset.primaryStyleId} / ${preset.subStyleId}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                        TextButton(
+                                        OutlinedButton(
                                             enabled = !busy,
                                             onClick = {
                                                 onApplyRunePage(
@@ -301,165 +484,277 @@ fun RunesScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "Подключитесь к ПК с открытым клиентом League для загрузки актуальных рун и осколков.",
+                            text = "Подключитесь к ПК или интернету для загрузки актуальных рун.",
                             modifier = Modifier.padding(24.dp),
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                 } else {
-                    val assembledIds = primarySlots +
-                        secondaryPicks.map { it.perkId } +
-                        shardSelections
-                    val canApply = primarySlots.size == 4 &&
-                        primarySlots.all { it > 0 } &&
-                        secondaryPicks.size == 2 &&
-                        shardSelections.size == 3 &&
-                        shardSelections.all { it > 0 }
-
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        item {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
                             OutlinedTextField(
                                 value = editorName,
                                 onValueChange = { editorName = it },
-                                label = { Text("Название страницы рун") },
+                                label = { Text("Название страницы") },
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
-                        }
 
-                        item {
-                            Text("Основной путь", fontWeight = FontWeight.Bold, color = HextechGold)
-                            Spacer(Modifier.height(6.dp))
-                            StyleSelectorRow(
-                                styles = styles,
-                                selectedId = primaryStyleId,
-                                ddragon = ddragon,
-                                onSelect = { newId ->
-                                    primaryStyleId = newId
-                                    if (subStyleId == newId) {
-                                        subStyleId = styles.firstOrNull { it.id != newId }?.id ?: subStyleId
-                                    }
-                                }
-                            )
-                        }
-
-                        if (primaryStyle != null) {
-                            items(primaryStyle.slots.take(4).withIndex().toList()) { (rowIdx, slot) ->
-                                val selectedId = primarySlots.getOrNull(rowIdx) ?: 0
-                                PerkRow(
-                                    title = if (rowIdx == 0) "Ключевая руна" else "Основная строка $rowIdx",
-                                    perkIds = slot.perks,
-                                    selectedIds = setOf(selectedId),
-                                    perksMap = perksMap,
-                                    ddragon = ddragon,
-                                    onPick = { perkId ->
-                                        primarySlots = primarySlots.toMutableList().apply {
-                                            while (size < 4) add(0)
-                                            this[rowIdx] = perkId
-                                        }
-                                    }
-                                )
-                            }
-                        }
-
-                        item {
-                            HorizontalDivider()
-                            Spacer(Modifier.height(6.dp))
-                            Text("Дополнительный путь", fontWeight = FontWeight.Bold, color = ArcaneBlue)
-                            Spacer(Modifier.height(6.dp))
-                            StyleSelectorRow(
-                                styles = styles.filter { it.id != primaryStyleId },
-                                selectedId = subStyleId,
-                                ddragon = ddragon,
-                                onSelect = { subStyleId = it }
-                            )
-                        }
-
-                        if (subStyle != null) {
-                            items(subStyle.slots.drop(1).take(3).withIndex().toList()) { (rowIdx, slot) ->
-                                PerkRow(
-                                    title = "Доп. строка ${rowIdx + 1}",
-                                    perkIds = slot.perks,
-                                    selectedIds = secondaryPicks.map { it.perkId }.toSet(),
-                                    perksMap = perksMap,
-                                    ddragon = ddragon,
-                                    onPick = { perkId ->
-                                        secondaryPicks = updateSecondarySelection(
-                                            secondaryPicks,
-                                            rowIdx,
-                                            perkId
-                                        )
-                                    }
-                                )
-                            }
-                        }
-
-                        if (primaryStyle != null && primaryStyle.statShardRows.isNotEmpty()) {
-                            item {
-                                HorizontalDivider()
-                                Spacer(Modifier.height(6.dp))
-                                Text("Осколки характеристик", fontWeight = FontWeight.Bold)
-                            }
-                            items(primaryStyle.statShardRows.withIndex().toList()) { (rowIdx, shardRow) ->
-                                val selectedShard = shardSelections.getOrNull(rowIdx) ?: 0
-                                PerkRow(
-                                    title = "Осколок ${rowIdx + 1}",
-                                    perkIds = shardRow,
-                                    selectedIds = setOf(selectedShard),
-                                    perksMap = perksMap,
-                                    ddragon = ddragon,
-                                    onPick = { shardId ->
-                                        shardSelections = shardSelections.toMutableList().apply {
-                                            while (size < 3) add(0)
-                                            this[rowIdx] = shardId
-                                        }
-                                    }
-                                )
-                            }
-                        }
-
-                        item {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                OutlinedButton(
-                                    enabled = canApply,
+                                EditorPagePill(
+                                    title = "1. Основной путь",
+                                    subtitle = primaryStyle?.name ?: "",
+                                    iconUrl = primaryStyle?.iconPath?.let { ddragon.perkIconUrl(it) },
+                                    selected = pagerState.currentPage == 0,
+                                    accentColor = HextechGold,
                                     onClick = {
-                                        onSaveLocalPreset(
-                                            editorName,
-                                            primaryStyleId,
-                                            subStyleId,
-                                            assembledIds
-                                        )
+                                        coroutineScope.launch { pagerState.animateScrollToPage(0) }
                                     },
                                     modifier = Modifier.weight(1f)
+                                )
+                                EditorPagePill(
+                                    title = "2. Доп. и осколки",
+                                    subtitle = subStyle?.name ?: "",
+                                    iconUrl = subStyle?.iconPath?.let { ddragon.perkIconUrl(it) },
+                                    selected = pagerState.currentPage == 1,
+                                    accentColor = ArcaneBlue,
+                                    onClick = {
+                                        coroutineScope.launch { pagerState.animateScrollToPage(1) }
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+
+                        HorizontalPager(
+                            state = pagerState,
+                            modifier = Modifier.weight(1f)
+                        ) { pageIndex ->
+                            if (pageIndex == 0) {
+                                // Page 1: Primary Path (PC left column)
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(14.dp)
                                 ) {
-                                    Text("Сохранить пресет")
+                                    Text(
+                                        text = "Основной путь",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = HextechGold
+                                    )
+                                    StyleSelectorRow(
+                                        styles = styles,
+                                        selectedId = primaryStyleId,
+                                        ddragon = ddragon,
+                                        onSelect = { newId ->
+                                            primaryStyleId = newId
+                                            if (subStyleId == newId) {
+                                                subStyleId = styles.firstOrNull { it.id != newId }?.id ?: subStyleId
+                                            }
+                                        }
+                                    )
+
+                                    if (primaryStyle != null) {
+                                        Card(
+                                            colors = CardDefaults.cardColors(
+                                                containerColor = MaterialTheme.colorScheme.surface
+                                            ),
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(14.dp),
+                                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                                            ) {
+                                                primaryStyle.slots.take(4).forEachIndexed { rowIdx, slot ->
+                                                    val selectedId = primarySlots.getOrNull(rowIdx) ?: 0
+                                                    PerkRow(
+                                                        title = if (rowIdx == 0) "Ключевая руна" else "Строка $rowIdx",
+                                                        perkIds = slot.perks,
+                                                        selectedIds = setOf(selectedId),
+                                                        perksMap = perksMap,
+                                                        ddragon = ddragon,
+                                                        isKeystone = rowIdx == 0,
+                                                        onPick = { perkId ->
+                                                            primarySlots = primarySlots.toMutableList().apply {
+                                                                while (size < 4) add(0)
+                                                                this[rowIdx] = perkId
+                                                            }
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Spacer(Modifier.height(8.dp))
                                 }
-                                Button(
-                                    enabled = canApply && !busy,
-                                    onClick = {
-                                        val editableTarget = activePage?.takeIf { it.isEditable }?.id
-                                        onApplyRunePage(
-                                            editableTarget,
-                                            editorName,
-                                            primaryStyleId,
-                                            subStyleId,
-                                            assembledIds
-                                        )
-                                    },
-                                    modifier = Modifier.weight(1f)
+                            } else {
+                                // Page 2: Secondary Path + Stat Shards (PC right column)
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(14.dp)
                                 ) {
-                                    Text("Применить")
+                                    Text(
+                                        text = "Дополнительный путь",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = ArcaneBlue
+                                    )
+                                    StyleSelectorRow(
+                                        styles = styles.filter { it.id != primaryStyleId },
+                                        selectedId = subStyleId,
+                                        ddragon = ddragon,
+                                        onSelect = { subStyleId = it }
+                                    )
+
+                                    if (subStyle != null) {
+                                        Card(
+                                            colors = CardDefaults.cardColors(
+                                                containerColor = MaterialTheme.colorScheme.surface
+                                            ),
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(14.dp),
+                                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                                            ) {
+                                                subStyle.slots.drop(1).take(3).forEachIndexed { rowIdx, slot ->
+                                                    PerkRow(
+                                                        title = "Доп. строка ${rowIdx + 1}",
+                                                        perkIds = slot.perks,
+                                                        selectedIds = secondaryPicks.map { it.perkId }.toSet(),
+                                                        perksMap = perksMap,
+                                                        ddragon = ddragon,
+                                                        isKeystone = false,
+                                                        onPick = { perkId ->
+                                                            secondaryPicks = updateSecondarySelection(
+                                                                secondaryPicks,
+                                                                rowIdx,
+                                                                perkId
+                                                            )
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    if (primaryStyle != null && primaryStyle.statShardRows.isNotEmpty()) {
+                                        Text(
+                                            text = "Осколки характеристик",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Card(
+                                            colors = CardDefaults.cardColors(
+                                                containerColor = MaterialTheme.colorScheme.surface
+                                            ),
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(14.dp),
+                                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                                            ) {
+                                                primaryStyle.statShardRows.forEachIndexed { rowIdx, shardRow ->
+                                                    val selectedShard = shardSelections.getOrNull(rowIdx) ?: 0
+                                                    PerkRow(
+                                                        title = "Осколок ${rowIdx + 1}",
+                                                        perkIds = shardRow,
+                                                        selectedIds = setOf(selectedShard),
+                                                        perksMap = perksMap,
+                                                        ddragon = ddragon,
+                                                        isKeystone = false,
+                                                        compactSize = true,
+                                                        onPick = { shardId ->
+                                                            shardSelections = shardSelections.toMutableList().apply {
+                                                                while (size < 3) add(0)
+                                                                this[rowIdx] = shardId
+                                                            }
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Spacer(Modifier.height(8.dp))
                                 }
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EditorPagePill(
+    title: String,
+    subtitle: String,
+    iconUrl: String?,
+    selected: Boolean,
+    accentColor: androidx.compose.ui.graphics.Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) accentColor.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            width = if (selected) 2.dp else 1.dp,
+            color = if (selected) accentColor else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            AsyncImage(
+                model = iconUrl,
+                contentDescription = subtitle,
+                modifier = Modifier
+                    .size(22.dp)
+                    .clip(CircleShape)
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    color = if (selected) accentColor else MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (subtitle.isNotBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
         }
@@ -473,21 +768,45 @@ private fun StyleSelectorRow(
     ddragon: DataDragonRepository,
     onSelect: (Int) -> Unit
 ) {
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(styles, key = { it.id }) { style ->
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        styles.forEach { style ->
             val selected = style.id == selectedId
-            FilterChip(
-                selected = selected,
-                onClick = { onSelect(style.id) },
-                leadingIcon = {
-                    AsyncImage(
-                        model = ddragon.perkIconUrl(style.iconPath),
-                        contentDescription = style.name,
-                        modifier = Modifier.size(20.dp)
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(
+                        if (selected) HextechGold.copy(alpha = 0.14f)
+                        else MaterialTheme.colorScheme.surface
                     )
-                },
-                label = { Text(style.name, maxLines = 1) }
-            )
+                    .border(
+                        width = if (selected) 1.5.dp else 1.dp,
+                        color = if (selected) HextechGold else MaterialTheme.colorScheme.outlineVariant,
+                        shape = RoundedCornerShape(10.dp)
+                    )
+                    .clickable { onSelect(style.id) }
+                    .padding(vertical = 8.dp, horizontal = 4.dp)
+            ) {
+                AsyncImage(
+                    model = ddragon.perkIconUrl(style.iconPath),
+                    contentDescription = style.name,
+                    modifier = Modifier
+                        .size(28.dp)
+                        .alpha(if (selected) 1f else 0.55f)
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = style.name,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.Center
+                )
+            }
         }
     }
 }
@@ -499,17 +818,24 @@ private fun PerkRow(
     selectedIds: Set<Int>,
     perksMap: Map<Int, PerkInfoDto>,
     ddragon: DataDragonRepository,
+    isKeystone: Boolean = false,
+    compactSize: Boolean = false,
     onPick: (Int) -> Unit
 ) {
+    val iconSize = when {
+        isKeystone -> 54.dp
+        compactSize -> 38.dp
+        else -> 46.dp
+    }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(
             text = title,
-            style = MaterialTheme.typography.labelMedium,
+            style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             perkIds.forEach { id ->
                 val info = perksMap[id]
@@ -526,12 +852,12 @@ private fun PerkRow(
                         model = info?.iconPath?.let { ddragon.perkIconUrl(it) },
                         contentDescription = info?.name ?: id.toString(),
                         modifier = Modifier
-                            .size(46.dp)
+                            .size(iconSize)
                             .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.surfaceVariant)
-                            .alpha(if (selected) 1f else 0.45f)
+                            .alpha(if (selected) 1f else 0.42f)
                             .border(
-                                width = if (selected) 2.dp else 1.dp,
+                                width = if (selected) 2.5.dp else 1.dp,
                                 color = if (selected) HextechGold else MaterialTheme.colorScheme.outlineVariant,
                                 shape = CircleShape
                             )
@@ -541,7 +867,8 @@ private fun PerkRow(
                         text = info?.name ?: "#$id",
                         style = MaterialTheme.typography.labelSmall,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center
                     )
                 }
             }

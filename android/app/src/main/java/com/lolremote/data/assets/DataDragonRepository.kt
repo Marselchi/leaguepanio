@@ -12,6 +12,10 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -103,16 +107,6 @@ private data class CdragonPerkEntry(
     val id: Int,
     val name: String = "",
     val iconPath: String = ""
-)
-
-@Serializable
-private data class MerakiRatesResponse(
-    val data: Map<String, Map<String, MerakiRoleRate>> = emptyMap()
-)
-
-@Serializable
-private data class MerakiRoleRate(
-    val playRate: Double = 0.0
 )
 
 @Singleton
@@ -252,7 +246,9 @@ class DataDragonRepository @Inject constructor(
         _champions.value = champRuResp.data.values
             .mapNotNull { entry ->
                 val idNum = entry.key.toIntOrNull() ?: return@mapNotNull null
-                val lanes = lanesByChampId[idNum] ?: fallbackLanesFromTags(entry.tags)
+                val lanes = lanesByChampId[idNum]?.takeIf { it.isNotEmpty() }
+                    ?: CURATED_CHAMPION_LANES[entry.id]
+                    ?: fallbackLanesFromTags(entry.tags)
                 ChampionSummary(
                     id = idNum,
                     keyString = entry.id,
@@ -285,17 +281,40 @@ class DataDragonRepository @Inject constructor(
     private fun parseLaneRates(ratesRaw: String?): Map<Int, Set<String>> {
         if (ratesRaw.isNullOrBlank()) return emptyMap()
         return try {
-            val parsed = json.decodeFromString<MerakiRatesResponse>(ratesRaw)
-            parsed.data.entries.mapNotNull { (idStr, roleMap) ->
+            val root = json.parseToJsonElement(ratesRaw).jsonObject
+            val dataObj = (root["data"] as? JsonObject) ?: root
+            dataObj.entries.mapNotNull { (idStr, roleElement) ->
                 val id = idStr.toIntOrNull() ?: return@mapNotNull null
-                val maxRate = roleMap.values.maxOfOrNull { it.playRate } ?: 0.0
-                if (maxRate <= 0.0) return@mapNotNull id to emptySet()
+                val roleObj = (roleElement as? JsonObject) ?: return@mapNotNull null
+                val rates = roleObj.entries.mapNotNull { (roleKey, valEl) ->
+                    val rate = when (valEl) {
+                        is JsonObject -> {
+                            (valEl["playRate"] ?: valEl["pickRate"] ?: valEl["rate"])
+                                ?.jsonPrimitive?.doubleOrNull
+                        }
+                        else -> try {
+                            valEl.jsonPrimitive.doubleOrNull
+                        } catch (_: Exception) {
+                            null
+                        }
+                    } ?: 0.0
+                    val normalizedRole = when (roleKey.uppercase()) {
+                        "TOP" -> "TOP"
+                        "JUNGLE" -> "JUNGLE"
+                        "MIDDLE", "MID" -> "MIDDLE"
+                        "BOTTOM", "BOT", "ADC" -> "BOTTOM"
+                        "UTILITY", "SUPPORT", "SUPP" -> "UTILITY"
+                        else -> null
+                    }
+                    if (normalizedRole != null && rate > 0.0) normalizedRole to rate else null
+                }
+                val maxRate = rates.maxOfOrNull { it.second } ?: return@mapNotNull null
                 val threshold = maxRate * 0.15
-                val lanes = roleMap.entries
-                    .filter { (_, rate) -> rate.playRate > 0.0 && rate.playRate >= threshold }
-                    .map { (role, _) -> role.uppercase() }
+                val lanes = rates
+                    .filter { it.second >= threshold }
+                    .map { it.first }
                     .toSet()
-                id to lanes
+                if (lanes.isNotEmpty()) id to lanes else null
             }.toMap()
         } catch (_: Exception) {
             emptyMap()
@@ -399,8 +418,187 @@ class DataDragonRepository @Inject constructor(
     }
 
     companion object {
-        private const val CACHE_LOCALE_MARKER = "ru_RU-v2"
+        private const val CACHE_LOCALE_MARKER = "ru_RU-v3"
         private const val RATES_TTL_MS = 24L * 60L * 60L * 1000L
+
+        private const val TOP = "TOP"
+        private const val JNG = "JUNGLE"
+        private const val MID = "MIDDLE"
+        private const val BOT = "BOTTOM"
+        private const val SUP = "UTILITY"
+
+        private val CURATED_CHAMPION_LANES: Map<String, Set<String>> = mapOf(
+            "Aatrox" to setOf(TOP),
+            "Ahri" to setOf(MID),
+            "Akali" to setOf(MID, TOP),
+            "Akshan" to setOf(MID, TOP),
+            "Alistar" to setOf(SUP),
+            "Ambessa" to setOf(TOP, JNG),
+            "Amumu" to setOf(JNG, SUP),
+            "Anivia" to setOf(MID),
+            "Annie" to setOf(MID, SUP),
+            "Aphelios" to setOf(BOT),
+            "Ashe" to setOf(BOT, SUP),
+            "AurelionSol" to setOf(MID),
+            "Aurora" to setOf(MID, TOP),
+            "Azir" to setOf(MID),
+            "Bard" to setOf(SUP),
+            "Belveth" to setOf(JNG),
+            "Blitzcrank" to setOf(SUP),
+            "Brand" to setOf(SUP, JNG, MID),
+            "Braum" to setOf(SUP),
+            "Briar" to setOf(JNG),
+            "Caitlyn" to setOf(BOT),
+            "Camille" to setOf(TOP, SUP),
+            "Cassiopeia" to setOf(MID, TOP),
+            "Chogath" to setOf(TOP, MID),
+            "Corki" to setOf(BOT, MID),
+            "Darius" to setOf(TOP),
+            "Diana" to setOf(JNG, MID),
+            "Draven" to setOf(BOT),
+            "DrMundo" to setOf(TOP, JNG),
+            "Ekko" to setOf(JNG, MID),
+            "Elise" to setOf(JNG, SUP),
+            "Evelynn" to setOf(JNG),
+            "Ezreal" to setOf(BOT),
+            "Fiddlesticks" to setOf(JNG, SUP),
+            "Fiora" to setOf(TOP),
+            "Fizz" to setOf(MID),
+            "Galio" to setOf(MID, SUP),
+            "Gangplank" to setOf(TOP, MID),
+            "Garen" to setOf(TOP),
+            "Gnar" to setOf(TOP),
+            "Gragas" to setOf(TOP, JNG, MID),
+            "Graves" to setOf(JNG),
+            "Gwen" to setOf(TOP, JNG),
+            "Hecarim" to setOf(JNG),
+            "Heimerdinger" to setOf(TOP, MID, SUP),
+            "Hwei" to setOf(MID, SUP, BOT),
+            "Illaoi" to setOf(TOP),
+            "Irelia" to setOf(TOP, MID),
+            "Ivern" to setOf(JNG),
+            "Janna" to setOf(SUP),
+            "JarvanIV" to setOf(JNG),
+            "Jax" to setOf(TOP, JNG),
+            "Jayce" to setOf(TOP, MID),
+            "Jhin" to setOf(BOT),
+            "Jinx" to setOf(BOT),
+            "Kaisa" to setOf(BOT),
+            "Kalista" to setOf(BOT),
+            "Karma" to setOf(SUP, MID, TOP),
+            "Karthus" to setOf(JNG, BOT, MID),
+            "Kassadin" to setOf(MID),
+            "Katarina" to setOf(MID),
+            "Kayle" to setOf(TOP, MID),
+            "Kayn" to setOf(JNG),
+            "Kennen" to setOf(TOP, MID),
+            "Khazix" to setOf(JNG),
+            "Kindred" to setOf(JNG),
+            "Kled" to setOf(TOP),
+            "KogMaw" to setOf(BOT),
+            "KSante" to setOf(TOP),
+            "Leblanc" to setOf(MID, SUP),
+            "LeeSin" to setOf(JNG),
+            "Leona" to setOf(SUP),
+            "Lillia" to setOf(JNG, TOP),
+            "Lissandra" to setOf(MID),
+            "Lucian" to setOf(BOT, MID),
+            "Lulu" to setOf(SUP),
+            "Lux" to setOf(SUP, MID),
+            "Malphite" to setOf(TOP, MID, SUP),
+            "Malzahar" to setOf(MID),
+            "Maokai" to setOf(SUP, JNG, TOP),
+            "MasterYi" to setOf(JNG),
+            "Mel" to setOf(MID, SUP),
+            "Milio" to setOf(SUP),
+            "MissFortune" to setOf(BOT),
+            "MonkeyKing" to setOf(JNG, TOP),
+            "Mordekaiser" to setOf(TOP, JNG),
+            "Morgana" to setOf(SUP, JNG, MID),
+            "Naafiri" to setOf(MID, JNG),
+            "Nami" to setOf(SUP),
+            "Nasus" to setOf(TOP),
+            "Nautilus" to setOf(SUP),
+            "Neeko" to setOf(SUP, MID),
+            "Nidalee" to setOf(JNG),
+            "Nilah" to setOf(BOT),
+            "Nocturne" to setOf(JNG),
+            "Nunu" to setOf(JNG),
+            "Olaf" to setOf(TOP, JNG),
+            "Orianna" to setOf(MID),
+            "Ornn" to setOf(TOP),
+            "Pantheon" to setOf(TOP, SUP, JNG, MID),
+            "Poppy" to setOf(JNG, SUP, TOP),
+            "Pyke" to setOf(SUP),
+            "Qiyana" to setOf(MID, JNG),
+            "Quinn" to setOf(TOP),
+            "Rakan" to setOf(SUP),
+            "Rammus" to setOf(JNG),
+            "RekSai" to setOf(JNG, TOP),
+            "Rell" to setOf(SUP, JNG),
+            "Renata" to setOf(SUP),
+            "Renekton" to setOf(TOP),
+            "Rengar" to setOf(JNG, TOP),
+            "Riven" to setOf(TOP),
+            "Rumble" to setOf(TOP, MID),
+            "Ryze" to setOf(MID, TOP),
+            "Samira" to setOf(BOT),
+            "Sejuani" to setOf(JNG),
+            "Senna" to setOf(SUP, BOT),
+            "Seraphine" to setOf(SUP, BOT, MID),
+            "Sett" to setOf(TOP),
+            "Shaco" to setOf(JNG, SUP),
+            "Shen" to setOf(TOP, SUP),
+            "Shyvana" to setOf(JNG),
+            "Singed" to setOf(TOP),
+            "Sion" to setOf(TOP),
+            "Sivir" to setOf(BOT),
+            "Skarner" to setOf(JNG, TOP),
+            "Smolder" to setOf(BOT, MID, TOP),
+            "Sona" to setOf(SUP),
+            "Soraka" to setOf(SUP),
+            "Swain" to setOf(SUP, MID, BOT),
+            "Sylas" to setOf(MID, JNG, TOP),
+            "Syndra" to setOf(MID),
+            "TahmKench" to setOf(TOP, SUP),
+            "Taliyah" to setOf(MID, JNG),
+            "Talon" to setOf(JNG, MID),
+            "Taric" to setOf(SUP),
+            "Teemo" to setOf(TOP, JNG),
+            "Thresh" to setOf(SUP),
+            "Tristana" to setOf(BOT, MID),
+            "Trundle" to setOf(TOP, JNG),
+            "Tryndamere" to setOf(TOP),
+            "TwistedFate" to setOf(MID, TOP),
+            "Twitch" to setOf(BOT, SUP),
+            "Udyr" to setOf(JNG, TOP),
+            "Urgot" to setOf(TOP),
+            "Varus" to setOf(BOT, TOP),
+            "Vayne" to setOf(BOT, TOP),
+            "Veigar" to setOf(MID, BOT, SUP),
+            "Velkoz" to setOf(SUP, MID),
+            "Vex" to setOf(MID),
+            "Vi" to setOf(JNG),
+            "Viego" to setOf(JNG),
+            "Viktor" to setOf(MID),
+            "Vladimir" to setOf(MID, TOP),
+            "Volibear" to setOf(TOP, JNG),
+            "Warwick" to setOf(JNG, TOP),
+            "Xayah" to setOf(BOT),
+            "Xerath" to setOf(SUP, MID),
+            "XinZhao" to setOf(JNG),
+            "Yasuo" to setOf(MID, TOP, BOT),
+            "Yone" to setOf(MID, TOP),
+            "Yorick" to setOf(TOP),
+            "Yuumi" to setOf(SUP),
+            "Zac" to setOf(JNG, TOP, SUP),
+            "Zed" to setOf(MID, JNG),
+            "Zeri" to setOf(BOT),
+            "Ziggs" to setOf(BOT, MID),
+            "Zilean" to setOf(SUP, MID),
+            "Zoe" to setOf(MID, SUP),
+            "Zyra" to setOf(SUP, JNG)
+        )
 
         private val SUPPORTED_SPELL_KEYS = setOf(
             "SummonerFlash",
