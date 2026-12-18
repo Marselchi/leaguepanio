@@ -159,7 +159,12 @@ pub fn normalize_champ_select(
         .filter(|&id| id > 0)
         .collect();
     if bench_champion_ids.is_empty() && !session.bench_champion_ids.is_empty() {
-        bench_champion_ids = session.bench_champion_ids.clone();
+        bench_champion_ids = session
+            .bench_champion_ids
+            .iter()
+            .copied()
+            .filter(|&id| id > 0)
+            .collect();
     }
 
     let phase_end_time_ms = if session.timer.adjusted_time_left_in_phase > 0 {
@@ -237,17 +242,27 @@ pub fn validate_lock_action(
         return Err(("INVALID_ACTION", "Champion ID must be positive".to_string()));
     }
 
-    let action = resolve_local_player_action(session).ok_or((
-        "NOT_YOUR_TURN",
-        "No pending champion select action found for local player".to_string(),
-    ))?;
-
-    if !action.is_in_progress || action.completed {
-        return Err((
+    let flat: Vec<&LcuAction> = session.actions.iter().flatten().collect();
+    let action = flat
+        .iter()
+        .find(|a| {
+            a.actor_cell_id == session.local_player_cell_id
+                && !a.completed
+                && a.is_in_progress
+                && a.action_type.eq_ignore_ascii_case(requested_type)
+        })
+        .copied()
+        .or_else(|| {
+            flat.into_iter().find(|a| {
+                a.actor_cell_id == session.local_player_cell_id
+                    && !a.completed
+                    && a.is_in_progress
+            })
+        })
+        .ok_or((
             "NOT_YOUR_TURN",
             "It is not currently your turn to lock in".to_string(),
-        ));
-    }
+        ))?;
 
     if !action.action_type.eq_ignore_ascii_case(requested_type) {
         return Err((
@@ -259,7 +274,15 @@ pub fn validate_lock_action(
         ));
     }
 
-    if !session.allow_duplicate_picks {
+    if requested_type.eq_ignore_ascii_case("ban") {
+        // Simultaneous bans allow both teams to ban the same champion; block duplicate ally bans.
+        if session.bans.my_team_bans.contains(&champion_id) {
+            return Err((
+                "INVALID_ACTION",
+                "Champion is already banned by your team".to_string(),
+            ));
+        }
+    } else if !session.allow_duplicate_picks {
         let mut unavailable: HashSet<i64> = HashSet::new();
         for b in &session.bans.my_team_bans {
             if *b > 0 {
@@ -271,10 +294,13 @@ pub fn validate_lock_action(
                 unavailable.insert(*b);
             }
         }
-        // Check completed actions (picks/bans) across both teams except our own pending action
         for row in &session.actions {
             for a in row {
-                if a.completed && a.champion_id > 0 && a.id != action.action_id {
+                if a.completed
+                    && a.champion_id > 0
+                    && a.id != action.id
+                    && a.action_type.eq_ignore_ascii_case("pick")
+                {
                     unavailable.insert(a.champion_id);
                 }
             }
@@ -287,7 +313,7 @@ pub fn validate_lock_action(
         }
     }
 
-    Ok(action.action_id)
+    Ok(action.id)
 }
 
 pub fn normalize_spell_selection(

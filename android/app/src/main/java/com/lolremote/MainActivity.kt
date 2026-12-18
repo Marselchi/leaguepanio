@@ -171,6 +171,17 @@ private fun LoLRemoteRoot(viewModel: MainViewModel = hiltViewModel()) {
                             onOpenRunes = { backStack.add(RunesRoute) },
                             onDismissError = viewModel::clearError
                         )
+                    } else {
+                        LobbyScreen(
+                            serverName = pairedServer?.serverName ?: "Desktop PC",
+                            connectionState = connectionState,
+                            snapshot = snapshot,
+                            queueWatchEnabled = queueWatchEnabled,
+                            onToggleQueueWatch = viewModel::setQueueWatchEnabled,
+                            onReconnect = viewModel::reconnectNow,
+                            onOpenRunes = { backStack.add(RunesRoute) },
+                            onOpenPairing = { backStack.add(PairingRoute) }
+                        )
                     }
                 }
 
@@ -181,11 +192,13 @@ private fun LoLRemoteRoot(viewModel: MainViewModel = hiltViewModel()) {
                         perksMetadata = perksMetadata,
                         localPresets = localPresets,
                         ddragon = viewModel.ddragon,
+                        lastError = lastError,
                         busy = busy,
                         onSelectClientPage = viewModel::selectRunePage,
                         onApplyRunePage = viewModel::applyRunePage,
                         onSaveLocalPreset = viewModel::saveLocalPreset,
                         onDeleteLocalPreset = viewModel::deleteLocalPreset,
+                        onDismissError = viewModel::clearError,
                         onBack = { backStack.removeLastOrNull() }
                     )
                 }
@@ -196,6 +209,7 @@ private fun LoLRemoteRoot(viewModel: MainViewModel = hiltViewModel()) {
         if (snapshot?.gameflowPhase == "ReadyCheck" && readyCheck != null) {
             ReadyCheckOverlay(
                 readyCheck = readyCheck,
+                lastError = lastError,
                 onAccept = { viewModel.sendReadyCheck("accept") },
                 onDecline = { viewModel.sendReadyCheck("decline") }
             )

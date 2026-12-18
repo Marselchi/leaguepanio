@@ -22,7 +22,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 0
 
       - name: Determine changed paths
         id: filter
@@ -40,7 +40,7 @@ jobs:
             exit 0
           fi
 
-          CHANGED=$(git diff --name-only "$BASE" HEAD)
+          CHANGED=$(git diff --name-only "$BASE...HEAD" 2>/dev/null || git diff --name-only "$BASE" HEAD)
           DESKTOP=false
           ANDROID=false
           if echo "$CHANGED" | grep -Eq '^(desktop/|protocol/|\.github/workflows/ci\.yml$)'; then
@@ -52,8 +52,23 @@ jobs:
           echo "desktop=$DESKTOP" >> "$GITHUB_OUTPUT"
           echo "android=$ANDROID" >> "$GITHUB_OUTPUT"
 
+  safety-audit:
+    name: Anti-Cheat Static Safety Audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Scan for forbidden Win32 and automation APIs
+        run: |
+          if grep -rnE "OpenProcess|ReadProcessMemory|WriteProcessMemory|CreateRemoteThread|SendInput|wmic|SetWindowsHookEx" \
+            desktop/src-tauri/src desktop/src android/app/src; then
+            echo "Forbidden Win32 or automation API detected!"
+            exit 1
+          fi
+
   desktop:
-    name: Desktop Frontend & Safety Audit
+    name: Desktop Check (Frontend + Rust Check)
     needs: changes
     if: needs.changes.outputs.desktop == 'true'
     runs-on: windows-latest
@@ -70,6 +85,14 @@ jobs:
         shell: pwsh
         run: npm install -g pnpm@10
 
+      - name: Set up Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+
       - name: Build desktop frontend
         working-directory: desktop
         shell: pwsh
@@ -77,15 +100,10 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm build
 
-      - name: Anti-cheat static safety audit
+      - name: Type-check desktop Rust crate
+        working-directory: desktop/src-tauri
         shell: pwsh
-        run: |
-          $files = Get-ChildItem -Path desktop/src-tauri/src, desktop/src, android/app/src -Recurse -Include *.rs,*.ts,*.tsx,*.kt
-          $hits = $files | Select-String -Pattern "OpenProcess|ReadProcessMemory|WriteProcessMemory|CreateRemoteThread|SendInput|wmic|SetWindowsHookEx"
-          if ($hits) {
-            $hits | Format-Table
-            throw "Forbidden Win32/automation API detected!"
-          }
+        run: cargo check --locked
 
   android:
     name: Android APK Build

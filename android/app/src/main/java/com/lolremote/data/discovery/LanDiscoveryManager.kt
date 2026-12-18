@@ -7,7 +7,6 @@ import android.net.wifi.WifiManager
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import java.net.Inet4Address
-import java.nio.charset.StandardCharsets
 import kotlin.coroutines.resume
 
 data class DiscoveredEndpoint(
@@ -62,9 +61,7 @@ class LanDiscoveryManager(private val context: Context) {
 
                                     override fun onServiceResolved(resolved: NsdServiceInfo) {
                                         val serverIdBytes = resolved.attributes["serverId"]
-                                        val discoveredId = serverIdBytes?.toString(
-                                            StandardCharsets.UTF_8
-                                        )
+                                        val discoveredId = serverIdBytes?.decodeToString()
                                         if (discoveredId != expectedServerId) return
 
                                         @Suppress("DEPRECATION")

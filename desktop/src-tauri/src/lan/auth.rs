@@ -114,17 +114,20 @@ impl AuthManager {
     ) -> Result<(PairedDeviceRecord, String), PairAttemptError> {
         let now = now_epoch_ms();
 
-        // Enforce 5 attempts/min per IP
+        // Enforce 5 attempts/min per IP and evict stale IP entries
         {
             let mut limits = self.rate_limits.lock().await;
-            let entry = limits.entry(client_ip).or_default();
-            while let Some(&oldest) = entry.front() {
-                if now - oldest > RATE_LIMIT_WINDOW_MS {
-                    entry.pop_front();
-                } else {
-                    break;
+            limits.retain(|_, q| {
+                while let Some(&oldest) = q.front() {
+                    if now - oldest > RATE_LIMIT_WINDOW_MS {
+                        q.pop_front();
+                    } else {
+                        break;
+                    }
                 }
-            }
+                !q.is_empty()
+            });
+            let entry = limits.entry(client_ip).or_default();
             if entry.len() >= RATE_LIMIT_MAX_ATTEMPTS {
                 return Err(PairAttemptError::RateLimited);
             }
@@ -181,13 +184,17 @@ impl AuthManager {
         None
     }
 
-    pub async fn register_ws_connection(&self, device_id: &str) -> watch::Receiver<bool> {
+    pub async fn register_ws_connection(&self, device_id: &str) -> Option<watch::Receiver<bool>> {
+        let devices = self.devices.lock().await;
+        if !devices.iter().any(|d| d.device_id == device_id) {
+            return None;
+        }
         let (tx, rx) = watch::channel(false);
         let mut map = self.active_ws_revokers.lock().await;
         let list = map.entry(device_id.to_string()).or_default();
         list.retain(|sender| !sender.is_closed());
         list.push(tx);
-        rx
+        Some(rx)
     }
 
     pub async fn cleanup_closed_ws(&self) {
@@ -274,7 +281,7 @@ mod tests {
         );
 
         // Revoke closes WS and invalidates token
-        let mut rx = auth.register_ws_connection(&rec.device_id).await;
+        let mut rx = auth.register_ws_connection(&rec.device_id).await.unwrap();
         assert!(auth.revoke_device(&rec.device_id).await.unwrap());
         assert!(*rx.borrow_and_update());
         assert!(auth.authenticate_bearer(&token).await.is_none());

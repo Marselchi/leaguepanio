@@ -20,6 +20,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import java.util.UUID
 import javax.inject.Inject
@@ -47,8 +48,7 @@ class MainViewModel @Inject constructor(
     val localPresets: StateFlow<List<LocalRunePreset>> = runePresetStore.presetsFlow
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    private val _queueWatchEnabled = MutableStateFlow(false)
-    val queueWatchEnabled: StateFlow<Boolean> = _queueWatchEnabled.asStateFlow()
+    val queueWatchEnabled: StateFlow<Boolean> = CompanionForegroundService.isRunning
 
     private val _pairingStatus = MutableStateFlow<String?>(null)
     val pairingStatus: StateFlow<String?> = _pairingStatus.asStateFlow()
@@ -68,7 +68,6 @@ class MainViewModel @Inject constructor(
     }
 
     fun setQueueWatchEnabled(enabled: Boolean) {
-        _queueWatchEnabled.value = enabled
         if (enabled) {
             CompanionForegroundService.start(appContext)
         } else {

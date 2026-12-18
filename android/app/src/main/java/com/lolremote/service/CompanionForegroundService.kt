@@ -25,6 +25,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import javax.inject.Inject
@@ -46,9 +49,11 @@ class CompanionForegroundService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            _isRunning.value = false
             stopSelf()
             return START_NOT_STICKY
         }
+        _isRunning.value = true
 
         val initialNotification = buildStatusNotification("Active Queue Watch", "Connecting to PC...")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -105,6 +110,7 @@ class CompanionForegroundService : Service() {
     }
 
     override fun onDestroy() {
+        _isRunning.value = false
         watchJob?.cancel()
         serviceScope.cancel()
         super.onDestroy()
@@ -221,6 +227,9 @@ class CompanionForegroundService : Service() {
         const val ACTION_STOP = "com.lolremote.STOP_WATCH"
 
         private val STOP_WATCH_PHASES = setOf("Loading", "GameStart", "InProgress", "Reconnect")
+
+        private val _isRunning = MutableStateFlow(false)
+        val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
 
         fun start(context: Context) {
             val intent = Intent(context, CompanionForegroundService::class.java)

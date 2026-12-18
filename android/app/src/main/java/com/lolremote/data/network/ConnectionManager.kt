@@ -7,6 +7,8 @@ import com.lolremote.data.storage.PairedServerConfig
 import com.lolremote.data.storage.PairedServerStore
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.decodeFromJsonElement
 import okhttp3.*
@@ -105,29 +107,30 @@ class ConnectionManager @Inject constructor(
                     .post(reqBody)
                     .build()
 
-                val response = client.newCall(request).execute()
-                val bodyStr = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    val err = runCatching {
-                        json.decodeFromString<ActionOkResponse>(bodyStr)
-                    }.getOrNull()
-                    throw IllegalStateException(
-                        err?.message ?: "Pairing failed (${response.code})"
-                    )
-                }
+                client.newCall(request).execute().use { response ->
+                    val bodyStr = response.body.string()
+                    if (!response.isSuccessful) {
+                        val err = runCatching {
+                            json.decodeFromString<ActionOkResponse>(bodyStr)
+                        }.getOrNull()
+                        throw IllegalStateException(
+                            err?.message ?: "Pairing failed (${response.code})"
+                        )
+                    }
 
-                val pairResp = json.decodeFromString<PairResponse>(bodyStr)
-                val config = PairedServerConfig(
-                    serverId = pairResp.serverId,
-                    serverName = pairResp.serverName,
-                    lastIp = payload.ip,
-                    port = payload.port,
-                    fp = payload.fp.uppercase(),
-                    deviceId = pairResp.deviceId,
-                    authToken = pairResp.authToken
-                )
-                serverStore.saveServer(config)
-                config
+                    val pairResp = json.decodeFromString<PairResponse>(bodyStr)
+                    val config = PairedServerConfig(
+                        serverId = pairResp.serverId,
+                        serverName = pairResp.serverName,
+                        lastIp = payload.ip,
+                        port = payload.port,
+                        fp = payload.fp.uppercase(),
+                        deviceId = pairResp.deviceId,
+                        authToken = pairResp.authToken
+                    )
+                    serverStore.saveServer(config)
+                    config
+                }
             }
         }
     }
@@ -263,7 +266,7 @@ class ConnectionManager @Inject constructor(
         runCatching {
             client.newCall(req).execute().use { resp ->
                 if (resp.isSuccessful) {
-                    val body = resp.body?.string().orEmpty()
+                    val body = resp.body.string()
                     if (body.isNotBlank()) {
                         _perksMetadata.value = json.decodeFromString<PerksMetadataDto>(body)
                     }
@@ -466,7 +469,7 @@ class ConnectionManager @Inject constructor(
                 }
 
                 client.newCall(reqBuilder.build()).execute().use { resp ->
-                    val raw = resp.body?.string().orEmpty()
+                    val raw = resp.body.string()
                     val parsed = runCatching {
                         json.decodeFromString<ActionOkResponse>(raw)
                     }.getOrNull()

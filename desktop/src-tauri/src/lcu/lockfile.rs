@@ -101,7 +101,7 @@ pub fn parse_riot_client_installs_json(raw: &str) -> Vec<PathBuf> {
 
 /// Normalize a user-provided League directory or lockfile path into a `lockfile` path.
 pub fn normalize_lockfile_path(user_path: &str) -> Option<PathBuf> {
-    let trimmed = user_path.trim();
+    let trimmed = user_path.trim().trim_matches(|c| c == '"' || c == '\'').trim();
     if trimmed.is_empty() {
         return None;
     }
@@ -202,25 +202,40 @@ pub fn spawn_lockfile_watcher(
         )
         .ok();
 
-        let register_watches = |watcher: &mut Option<RecommendedWatcher>, user_path: Option<&str>| {
-            if let Some(w) = watcher.as_mut() {
-                for candidate in candidate_lockfile_paths(user_path) {
-                    if let Some(parent) = candidate.parent() {
-                        if parent.exists() {
-                            let _ = w.watch(parent, RecursiveMode::NonRecursive);
-                        }
+        let mut watched_dirs: Vec<PathBuf> = Vec::new();
+        let sync_watches =
+            |watcher: &mut Option<RecommendedWatcher>,
+             watched: &mut Vec<PathBuf>,
+             user_path: Option<&str>| {
+                let Some(w) = watcher.as_mut() else {
+                    return;
+                };
+                let desired: Vec<PathBuf> = candidate_lockfile_paths(user_path)
+                    .into_iter()
+                    .filter_map(|p| p.parent().map(|d| d.to_path_buf()))
+                    .filter(|d| d.exists())
+                    .collect();
+                for old in watched.iter() {
+                    if !desired.contains(old) {
+                        let _ = w.unwatch(old);
                     }
                 }
-            }
-        };
+                for dir in &desired {
+                    if !watched.contains(dir) {
+                        let _ = w.watch(dir, RecursiveMode::NonRecursive);
+                    }
+                }
+                *watched = desired;
+            };
 
         let mut current_user_path = user_path_rx.borrow().clone();
-        register_watches(&mut watcher, current_user_path.as_deref());
+        sync_watches(&mut watcher, &mut watched_dirs, current_user_path.as_deref());
 
         let mut last_creds: Option<LcuCredentials> = None;
         let mut poll_interval = tokio::time::interval(Duration::from_secs(3));
 
         loop {
+            sync_watches(&mut watcher, &mut watched_dirs, current_user_path.as_deref());
             let new_creds = read_active_lockfile(current_user_path.as_deref()).map(|(_, c)| c);
             if new_creds != last_creds {
                 last_creds = new_creds.clone();
@@ -235,7 +250,7 @@ pub fn spawn_lockfile_watcher(
                 }
                 Ok(()) = user_path_rx.changed() => {
                     current_user_path = user_path_rx.borrow().clone();
-                    register_watches(&mut watcher, current_user_path.as_deref());
+                    sync_watches(&mut watcher, &mut watched_dirs, current_user_path.as_deref());
                 }
             }
         }

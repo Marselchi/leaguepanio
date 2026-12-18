@@ -1,8 +1,9 @@
 use crate::domain::state::{now_epoch_ms, ActionError, AppBridge, ApplyRunePageInput, ServerEvent};
 use crate::lan::auth::{AuthManager, PairAttemptError};
 use crate::lan::tls::{build_axum_rustls_config, LanTlsIdentity};
+use axum::extract::rejection::JsonRejection;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{ConnectInfo, Request, State};
+use axum::extract::{ConnectInfo, FromRequest, Request, State};
 use axum::http::{header, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
@@ -102,6 +103,27 @@ async fn require_bearer_auth(
     next.run(req).await
 }
 
+struct ApiJson<T>(T);
+
+impl<S, T> FromRequest<S> for ApiJson<T>
+where
+    Json<T>: FromRequest<S, Rejection = JsonRejection>,
+    S: Send + Sync,
+{
+    type Rejection = Response;
+
+    async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
+        match Json::<T>::from_request(req, state).await {
+            Ok(Json(value)) => Ok(Self(value)),
+            Err(rej) => Err(error_response(
+                StatusCode::BAD_REQUEST,
+                "INVALID_REQUEST",
+                rej.body_text(),
+            )),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PairRequest {
@@ -122,7 +144,7 @@ struct PairResponse {
 async fn handle_pair(
     State(state): State<LanServerState>,
     ConnectInfo(addr): ConnectInfo<SocketAddr>,
-    Json(body): Json<PairRequest>,
+    ApiJson(body): ApiJson<PairRequest>,
 ) -> Response {
     match state
         .auth
@@ -193,7 +215,7 @@ struct ReadyCheckReq {
 
 async fn handle_ready_check(
     State(state): State<LanServerState>,
-    Json(body): Json<ReadyCheckReq>,
+    ApiJson(body): ApiJson<ReadyCheckReq>,
 ) -> Response {
     match state.bridge.action_ready_check(&body.decision).await {
         Ok(()) => (StatusCode::OK, Json(OkResponse { ok: true })).into_response(),
@@ -209,7 +231,7 @@ struct HoverReq {
 
 async fn handle_hover(
     State(state): State<LanServerState>,
-    Json(body): Json<HoverReq>,
+    ApiJson(body): ApiJson<HoverReq>,
 ) -> Response {
     match state.bridge.action_hover(body.champion_id).await {
         Ok(()) => (StatusCode::OK, Json(OkResponse { ok: true })).into_response(),
@@ -226,7 +248,7 @@ struct LockReq {
 
 async fn handle_lock(
     State(state): State<LanServerState>,
-    Json(body): Json<LockReq>,
+    ApiJson(body): ApiJson<LockReq>,
 ) -> Response {
     match state
         .bridge
@@ -247,7 +269,7 @@ struct SpellsReq {
 
 async fn handle_spells(
     State(state): State<LanServerState>,
-    Json(body): Json<SpellsReq>,
+    ApiJson(body): ApiJson<SpellsReq>,
 ) -> Response {
     match state
         .bridge
@@ -269,7 +291,7 @@ struct SwapReq {
 
 async fn handle_swap(
     State(state): State<LanServerState>,
-    Json(body): Json<SwapReq>,
+    ApiJson(body): ApiJson<SwapReq>,
 ) -> Response {
     match state
         .bridge
@@ -289,7 +311,7 @@ struct BenchSwapReq {
 
 async fn handle_bench_swap(
     State(state): State<LanServerState>,
-    Json(body): Json<BenchSwapReq>,
+    ApiJson(body): ApiJson<BenchSwapReq>,
 ) -> Response {
     match state.bridge.action_bench_swap(body.champion_id).await {
         Ok(()) => (StatusCode::OK, Json(OkResponse { ok: true })).into_response(),
@@ -305,7 +327,7 @@ struct SelectRunePageReq {
 
 async fn handle_select_rune_page(
     State(state): State<LanServerState>,
-    Json(body): Json<SelectRunePageReq>,
+    ApiJson(body): ApiJson<SelectRunePageReq>,
 ) -> Response {
     match state.bridge.action_select_rune_page(body.page_id).await {
         Ok(()) => (StatusCode::OK, Json(OkResponse { ok: true })).into_response(),
@@ -315,7 +337,7 @@ async fn handle_select_rune_page(
 
 async fn handle_apply_rune_page(
     State(state): State<LanServerState>,
-    Json(body): Json<ApplyRunePageInput>,
+    ApiJson(body): ApiJson<ApplyRunePageInput>,
 ) -> Response {
     match state.bridge.action_apply_rune_page(body).await {
         Ok(page_id) => (
@@ -335,11 +357,17 @@ async fn handle_ws_upgrade(
     ws.on_upgrade(move |socket| serve_ws_client(socket, state, device_id))
 }
 
-async fn serve_ws_client(socket: WebSocket, state: LanServerState, device_id: String) {
-    let mut revoker_rx = state.auth.register_ws_connection(&device_id).await;
+async fn serve_ws_client(mut socket: WebSocket, state: LanServerState, device_id: String) {
+    let Some(mut revoker_rx) = state.auth.register_ws_connection(&device_id).await else {
+        let _ = socket.send(Message::Close(None)).await;
+        return;
+    };
     (state.on_connections_changed)();
 
     let (mut sink, mut stream) = socket.split();
+
+    // Subscribe BEFORE reading initial snapshot so no broadcast events are missed
+    let mut events_rx = state.bridge.events_tx.subscribe();
 
     // Send initial STATE_SNAPSHOT immediately on connect
     let snap = state.bridge.snapshot().await;
@@ -359,11 +387,10 @@ async fn serve_ws_client(socket: WebSocket, state: LanServerState, device_id: St
         }
     }
 
-    let mut events_rx = state.bridge.events_tx.subscribe();
-    let mut ping_interval = tokio::time::interval(Duration::from_secs(10));
-    ping_interval.tick().await;
-    let mut last_pong = Instant::now();
-    let mut awaiting_pong = false;
+    let mut heartbeat_tick = tokio::time::interval(Duration::from_secs(5));
+    heartbeat_tick.tick().await;
+    let mut last_ping_sent = Instant::now() - Duration::from_secs(10);
+    let mut awaiting_pong_since: Option<Instant> = None;
 
     loop {
         tokio::select! {
@@ -391,55 +418,72 @@ async fn serve_ws_client(socket: WebSocket, state: LanServerState, device_id: St
                                 payload,
                             };
                             if let Ok(txt) = serde_json::to_string(&resync) {
-                                let _ = sink.send(Message::Text(txt.into())).await;
+                                if sink.send(Message::Text(txt.into())).await.is_err() {
+                                    break;
+                                }
                             }
                         }
                     }
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }
             }
-            _ = ping_interval.tick() => {
-                if awaiting_pong && last_pong.elapsed() > Duration::from_secs(15) {
-                    let _ = sink.send(Message::Close(None)).await;
-                    break;
-                }
-                let ping_evt = ServerEvent {
-                    event_type: "PING".to_string(),
-                    server_time_ms: now_epoch_ms(),
-                    payload: Value::Null,
-                };
-                if let Ok(txt) = serde_json::to_string(&ping_evt) {
-                    if sink.send(Message::Text(txt.into())).await.is_err() {
+            _ = heartbeat_tick.tick() => {
+                if let Some(sent_at) = awaiting_pong_since {
+                    if sent_at.elapsed() >= Duration::from_secs(15) {
+                        let _ = sink.send(Message::Close(None)).await;
                         break;
                     }
-                    awaiting_pong = true;
+                }
+                if last_ping_sent.elapsed() >= Duration::from_secs(10) {
+                    let ping_evt = ServerEvent {
+                        event_type: "PING".to_string(),
+                        server_time_ms: now_epoch_ms(),
+                        payload: Value::Null,
+                    };
+                    if let Ok(txt) = serde_json::to_string(&ping_evt) {
+                        if sink.send(Message::Text(txt.into())).await.is_err() {
+                            break;
+                        }
+                        last_ping_sent = Instant::now();
+                        if awaiting_pong_since.is_none() {
+                            awaiting_pong_since = Some(last_ping_sent);
+                        }
+                    }
                 }
             }
             msg_opt = stream.next() => {
                 match msg_opt {
                     Some(Ok(Message::Text(text))) => {
-                        last_pong = Instant::now();
-                        awaiting_pong = false;
                         if let Ok(val) = serde_json::from_str::<Value>(&text) {
-                            if val.get("type").and_then(|v| v.as_str()) == Some("PING") {
-                                let pong = ServerEvent {
-                                    event_type: "PONG".to_string(),
-                                    server_time_ms: now_epoch_ms(),
-                                    payload: Value::Null,
-                                };
-                                if let Ok(txt) = serde_json::to_string(&pong) {
-                                    let _ = sink.send(Message::Text(txt.into())).await;
+                            match val.get("type").and_then(|v| v.as_str()) {
+                                Some("PONG") => {
+                                    awaiting_pong_since = None;
                                 }
+                                Some("PING") => {
+                                    awaiting_pong_since = None;
+                                    let pong = ServerEvent {
+                                        event_type: "PONG".to_string(),
+                                        server_time_ms: now_epoch_ms(),
+                                        payload: Value::Null,
+                                    };
+                                    if let Ok(txt) = serde_json::to_string(&pong) {
+                                        if sink.send(Message::Text(txt.into())).await.is_err() {
+                                            break;
+                                        }
+                                    }
+                                }
+                                _ => {}
                             }
                         }
                     }
                     Some(Ok(Message::Pong(_))) => {
-                        last_pong = Instant::now();
-                        awaiting_pong = false;
+                        awaiting_pong_since = None;
                     }
                     Some(Ok(Message::Ping(p))) => {
-                        last_pong = Instant::now();
-                        let _ = sink.send(Message::Pong(p)).await;
+                        awaiting_pong_since = None;
+                        if sink.send(Message::Pong(p)).await.is_err() {
+                            break;
+                        }
                     }
                     Some(Ok(Message::Close(_))) | None | Some(Err(_)) => break,
                     _ => {}
@@ -490,11 +534,17 @@ pub async fn start_lan_server(
     let rustls_config = build_axum_rustls_config(tls).await?;
     let router = build_router(state);
     let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), port);
+    let listener = std::net::TcpListener::bind(addr)
+        .map_err(|e| format!("Failed to bind LAN port {port}: {e}"))?;
+    listener
+        .set_nonblocking(true)
+        .map_err(|e| format!("Failed to configure non-blocking listener: {e}"))?;
+
     let handle = Handle::new();
     let server_handle = handle.clone();
 
     let join = tokio::spawn(async move {
-        if let Err(e) = axum_server::bind_rustls(addr, rustls_config)
+        if let Err(e) = axum_server::from_tcp_rustls(listener, rustls_config)
             .handle(server_handle)
             .serve(router.into_make_service_with_connect_info::<SocketAddr>())
             .await

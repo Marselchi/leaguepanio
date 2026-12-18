@@ -23,13 +23,16 @@ import kotlin.math.max
 @Composable
 fun ReadyCheckOverlay(
     readyCheck: ReadyCheckDto,
+    lastError: String?,
     onAccept: () -> Unit,
     onDecline: () -> Unit
 ) {
     val haptics = LocalHapticFeedback.current
-    var submitted by remember(readyCheck.state) {
+    var submitted by remember(readyCheck.state, readyCheck.playerResponse, lastError) {
         mutableStateOf(
-            readyCheck.playerResponse != "None" && readyCheck.playerResponse.isNotBlank()
+            lastError == null &&
+                readyCheck.playerResponse != "None" &&
+                readyCheck.playerResponse.isNotBlank()
         )
     }
 
@@ -84,7 +87,13 @@ fun ReadyCheckOverlay(
                 )
             }
 
-            if (submitted || readyCheck.playerResponse != "None") {
+            if (lastError != null) {
+                Text(
+                    text = lastError,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = CrimsonRed
+                )
+            } else if (submitted || readyCheck.playerResponse != "None") {
                 Text(
                     text = "Response: ${readyCheck.playerResponse.ifBlank { "Sent" }}",
                     style = MaterialTheme.typography.titleMedium,

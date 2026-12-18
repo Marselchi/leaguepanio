@@ -110,9 +110,21 @@ pub struct LcuHttpClient {
 #[derive(Debug, thiserror::Error)]
 pub enum LcuHttpError {
     #[error("LCU HTTP transport error: {0}")]
-    Transport(#[from] reqwest::Error),
+    Transport(reqwest::Error),
+    #[error("LCU response decode error: {0}")]
+    Decode(String),
     #[error("LCU returned status {status}: {body}")]
     Status { status: u16, body: String },
+}
+
+impl From<reqwest::Error> for LcuHttpError {
+    fn from(err: reqwest::Error) -> Self {
+        if err.is_decode() {
+            Self::Decode(err.to_string())
+        } else {
+            Self::Transport(err)
+        }
+    }
 }
 
 impl LcuHttpClient {

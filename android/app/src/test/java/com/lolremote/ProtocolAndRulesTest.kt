@@ -5,6 +5,7 @@ import com.lolremote.data.protocol.QrPairingPayload
 import com.lolremote.data.protocol.ServerEventEnvelope
 import com.lolremote.ui.runes.SecondaryRunePick
 import com.lolremote.ui.runes.updateSecondarySelection
+import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.*
 import org.junit.Test

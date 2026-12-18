@@ -291,19 +291,23 @@ impl MockLcuState {
         let Some(sess) = &mut self.champ_select else {
             return Err(ActionError::conflict("NOT_YOUR_TURN", "No active session"));
         };
+        let mut is_pick = false;
         for row in &mut sess.actions {
             for a in row {
                 if a.id == action_id {
                     a.champion_id = champion_id;
+                    is_pick = a.action_type.eq_ignore_ascii_case("pick");
                 }
             }
         }
-        if let Some(me) = sess
-            .my_team
-            .iter_mut()
-            .find(|m| m.cell_id == sess.local_player_cell_id)
-        {
-            me.champion_pick_intent = champion_id;
+        if is_pick {
+            if let Some(me) = sess
+                .my_team
+                .iter_mut()
+                .find(|m| m.cell_id == sess.local_player_cell_id)
+            {
+                me.champion_pick_intent = champion_id;
+            }
         }
         Ok(())
     }
@@ -387,12 +391,36 @@ impl MockLcuState {
         let Some(sess) = &mut self.champ_select else {
             return Err(ActionError::conflict("NOT_YOUR_TURN", "No active session"));
         };
+        if !sess.bench_enabled {
+            return Err(ActionError::bad_request(
+                "INVALID_ACTION",
+                "ARAM bench is not enabled",
+            ));
+        }
+        if !sess
+            .bench_champions
+            .iter()
+            .any(|b| b.champion_id == champion_id)
+            && !sess.bench_champion_ids.contains(&champion_id)
+        {
+            return Err(ActionError::bad_request(
+                "INVALID_ACTION",
+                "Champion is not on the ARAM bench",
+            ));
+        }
         if let Some(me) = sess
             .my_team
             .iter_mut()
             .find(|m| m.cell_id == sess.local_player_cell_id)
         {
+            let prev = me.champion_id;
             me.champion_id = champion_id;
+            sess.bench_champions
+                .retain(|b| b.champion_id != champion_id);
+            sess.bench_champion_ids.retain(|&id| id != champion_id);
+            if prev > 0 {
+                sess.bench_champion_ids.push(prev);
+            }
         }
         Ok(())
     }

@@ -134,6 +134,10 @@ jobs:
           "$ZIPALIGN" -f -p 4 "$UNSIGNED_APK" "$ALIGNED_APK"
 
           if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            if [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
+              echo "ANDROID_KEYSTORE_BASE64 is set, but password or alias secrets are missing!"
+              exit 1
+            fi
             echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > release.keystore
             "$APKSIGNER" sign \
               --ks release.keystore \
@@ -190,6 +194,11 @@ jobs:
 
       - name: Set up Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
 
       - name: Ensure NASM is available
         shell: pwsh

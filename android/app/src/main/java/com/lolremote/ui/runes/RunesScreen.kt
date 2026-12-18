@@ -42,11 +42,13 @@ fun RunesScreen(
     perksMetadata: PerksMetadataDto?,
     localPresets: List<LocalRunePreset>,
     ddragon: DataDragonRepository,
+    lastError: String?,
     busy: Boolean,
     onSelectClientPage: (Long) -> Unit,
     onApplyRunePage: (Long?, String, Int, Int, List<Int>) -> Unit,
     onSaveLocalPreset: (String, Int, Int, List<Int>) -> Unit,
     onDeleteLocalPreset: (String) -> Unit,
+    onDismissError: () -> Unit,
     onBack: () -> Unit
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -116,6 +118,25 @@ fun RunesScreen(
                     onClick = { selectedTab = 1 },
                     text = { Text("Editor") }
                 )
+            }
+
+            if (lastError != null) {
+                Card(
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.errorContainer
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp)
+                        .clickable { onDismissError() }
+                ) {
+                    Text(
+                        text = lastError,
+                        modifier = Modifier.padding(10.dp),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                }
             }
 
             if (selectedTab == 0) {

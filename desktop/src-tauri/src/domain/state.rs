@@ -14,7 +14,7 @@ use crate::mock::MockLcuState;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::{broadcast, mpsc, watch, Mutex, RwLock};
 
 pub fn now_epoch_ms() -> i64 {
@@ -113,6 +113,11 @@ impl ActionError {
                 code: "LCU_DISCONNECTED",
                 message: format!("Failed to reach League Client: {e}"),
             },
+            LcuHttpError::Decode(e) => Self {
+                status: 502,
+                code: "LCU_ERROR",
+                message: format!("Unexpected League Client response: {e}"),
+            },
             LcuHttpError::Status { status, body } => Self {
                 status: 502,
                 code: "LCU_ERROR",
@@ -137,9 +142,10 @@ pub struct InternalState {
     pub lcu_connected: bool,
     pub gameflow_phase: String,
     pub ready_check: Option<LcuReadyCheck>,
-    pub ready_check_observed_at_ms: i64,
+    pub ready_check_observed_at: Option<Instant>,
     pub champ_select_raw: Option<LcuChampSelectSession>,
-    pub champ_select_observed_at_ms: i64,
+    pub champ_select_observed_at: Option<Instant>,
+    pub champ_select_phase_end_ms: i64,
     pub rune_pages_raw: Vec<LcuRunePage>,
     pub current_rune_page_id: Option<i64>,
     pub owned_page_count: u32,
@@ -154,7 +160,10 @@ impl InternalState {
     pub fn to_ready_check_dto(&self) -> Option<ReadyCheckDto> {
         let rc = self.ready_check.as_ref()?;
         let total_ms = (rc.timer * 1000.0).round() as i64;
-        let elapsed = (now_epoch_ms() - self.ready_check_observed_at_ms).max(0);
+        let elapsed = self
+            .ready_check_observed_at
+            .map(|t| t.elapsed().as_millis() as i64)
+            .unwrap_or(0);
         let remaining = (total_ms - elapsed).max(0);
         Some(ReadyCheckDto {
             state: rc.state.clone(),
@@ -166,13 +175,20 @@ impl InternalState {
 
     pub fn to_champ_select_dto(&self) -> Option<ChampSelectDto> {
         let raw = self.champ_select_raw.as_ref()?;
-        let elapsed = (now_epoch_ms() - self.champ_select_observed_at_ms).max(0);
+        let elapsed = self
+            .champ_select_observed_at
+            .map(|t| t.elapsed().as_millis() as i64)
+            .unwrap_or(0);
         let mut adjusted = raw.clone();
         if adjusted.timer.adjusted_time_left_in_phase > 0 {
             adjusted.timer.adjusted_time_left_in_phase =
                 (adjusted.timer.adjusted_time_left_in_phase - elapsed).max(0);
         }
-        Some(normalize_champ_select(&adjusted, now_epoch_ms()))
+        let mut dto = normalize_champ_select(&adjusted, now_epoch_ms());
+        if self.champ_select_phase_end_ms > 0 {
+            dto.phase_end_time_ms = self.champ_select_phase_end_ms;
+        }
+        Some(dto)
     }
 
     pub fn to_snapshot_dto(&self) -> StateSnapshotDto {
@@ -495,6 +511,16 @@ impl AppBridge {
             ));
         }
 
+        {
+            let st = self.state.read().await;
+            if st.gameflow_phase != "ChampSelect" {
+                return Err(ActionError::conflict(
+                    "NOT_YOUR_TURN",
+                    "Swaps are only available in ChampSelect",
+                ));
+            }
+        }
+
         if let Some(mock) = &self.mock_state {
             let mut m = mock.lock().await;
             m.handle_swap(kind, id, accept)?;
@@ -518,9 +544,22 @@ impl AppBridge {
     }
 
     pub async fn action_bench_swap(&self, champion_id: i64) -> Result<(), ActionError> {
+        if champion_id <= 0 {
+            return Err(ActionError::bad_request(
+                "INVALID_ACTION",
+                "championId must be positive",
+            ));
+        }
+
         let client_opt = self.check_write_allowed().await?;
         {
             let st = self.state.read().await;
+            if st.gameflow_phase != "ChampSelect" {
+                return Err(ActionError::conflict(
+                    "NOT_YOUR_TURN",
+                    "Not in ChampSelect",
+                ));
+            }
             let Some(cs) = &st.champ_select_raw else {
                 return Err(ActionError::conflict(
                     "NOT_YOUR_TURN",
@@ -574,7 +613,7 @@ impl AppBridge {
     ) -> Result<i64, ActionError> {
         let client_opt = self.check_write_allowed().await?;
 
-        let (page_to_delete, metadata_opt) = {
+        {
             let st = self.state.read().await;
             let meta_opt = if st.perks_metadata.styles.is_empty() {
                 None
@@ -589,20 +628,19 @@ impl AppBridge {
                 meta_opt.as_ref(),
             )
             .map_err(|msg| ActionError::bad_request("INVALID_RUNES", msg))?;
-
-            let delete_id = choose_page_to_delete(
-                &st.rune_pages_raw,
-                input.target_page_id,
-                st.owned_page_count,
-                st.can_add_custom_page,
-            )
-            .map_err(|msg| ActionError::bad_request("INVALID_RUNES", msg))?;
-
-            (delete_id, meta_opt)
-        };
-        let _ = metadata_opt;
+        }
 
         if let Some(mock) = &self.mock_state {
+            let page_to_delete = {
+                let st = self.state.read().await;
+                choose_page_to_delete(
+                    &st.rune_pages_raw,
+                    input.target_page_id,
+                    st.owned_page_count,
+                    st.can_add_custom_page,
+                )
+                .map_err(|msg| ActionError::bad_request("INVALID_RUNES", msg))?
+            };
             let mut m = mock.lock().await;
             let new_id = m.handle_apply_rune_page(
                 page_to_delete,
@@ -618,12 +656,27 @@ impl AppBridge {
 
         let client = client_opt.ok_or_else(ActionError::disconnected)?;
 
-        // Refresh inventory right before delete+recreate to guarantee accurate capacity
+        // Refresh live pages & inventory BEFORE choosing editable page to delete
         if let Ok(inv) = client.get_perks_inventory().await {
             let mut st = self.state.write().await;
             st.owned_page_count = inv.owned_page_count;
             st.can_add_custom_page = inv.can_add_custom_page;
         }
+        if let Ok(pages) = client.get_rune_pages().await {
+            let mut st = self.state.write().await;
+            st.rune_pages_raw = pages;
+        }
+
+        let page_to_delete = {
+            let st = self.state.read().await;
+            choose_page_to_delete(
+                &st.rune_pages_raw,
+                input.target_page_id,
+                st.owned_page_count,
+                st.can_add_custom_page,
+            )
+            .map_err(|msg| ActionError::bad_request("INVALID_RUNES", msg))?
+        };
 
         if let Some(del_id) = page_to_delete {
             client
@@ -632,7 +685,7 @@ impl AppBridge {
                 .map_err(ActionError::from_lcu)?;
         }
 
-        let created = client
+        let create_res = client
             .create_rune_page(
                 &input.name,
                 input.primary_style_id,
@@ -640,10 +693,44 @@ impl AppBridge {
                 &input.selected_perk_ids,
                 true,
             )
-            .await
-            .map_err(ActionError::from_lcu)?;
+            .await;
 
-        // Refresh pages and broadcast RUNES_UPDATE immediately
+        let created = match create_res {
+            Ok(page) => page,
+            Err(err) => {
+                // Resync pages & inventory so state reflects the deletion even if create failed
+                if let Ok(inv) = client.get_perks_inventory().await {
+                    let mut st = self.state.write().await;
+                    st.owned_page_count = inv.owned_page_count;
+                    st.can_add_custom_page = inv.can_add_custom_page;
+                }
+                if let Ok(pages) = client.get_rune_pages().await {
+                    let mut st = self.state.write().await;
+                    st.current_rune_page_id = pages
+                        .iter()
+                        .find(|p| p.is_active || p.current)
+                        .map(|p| p.id);
+                    st.rune_pages_raw = pages;
+                    let update = RunesUpdateDto {
+                        rune_pages: st.rune_pages_raw.iter().map(RunePageDto::from).collect(),
+                        current_rune_page_id: st.current_rune_page_id,
+                        owned_page_count: st.owned_page_count,
+                        max_rune_page_count: st.max_rune_page_count,
+                    };
+                    drop(st);
+                    if let Ok(val) = serde_json::to_value(update) {
+                        self.emit_event("RUNES_UPDATE", val);
+                    }
+                }
+                return Err(ActionError::from_lcu(err));
+            }
+        };
+
+        if let Ok(inv) = client.get_perks_inventory().await {
+            let mut st = self.state.write().await;
+            st.owned_page_count = inv.owned_page_count;
+            st.can_add_custom_page = inv.can_add_custom_page;
+        }
         if let Ok(pages) = client.get_rune_pages().await {
             let mut st = self.state.write().await;
             st.rune_pages_raw = pages;
@@ -669,13 +756,19 @@ impl AppBridge {
         };
         let m = mock.lock().await;
         let now = now_epoch_ms();
+        let now_inst = Instant::now();
         let mut st = self.state.write().await;
         st.lcu_connected = true;
         st.gameflow_phase = m.gameflow_phase.clone();
         st.ready_check = m.ready_check.clone();
-        st.ready_check_observed_at_ms = now;
+        st.ready_check_observed_at = Some(now_inst);
+        st.champ_select_phase_end_ms = m
+            .champ_select
+            .as_ref()
+            .map(|cs| now + cs.timer.adjusted_time_left_in_phase.max(0))
+            .unwrap_or(0);
         st.champ_select_raw = m.champ_select.clone();
-        st.champ_select_observed_at_ms = now;
+        st.champ_select_observed_at = Some(now_inst);
         st.rune_pages_raw = m.rune_pages.clone();
         st.current_rune_page_id = m.current_rune_page_id;
         st.owned_page_count = 5;
@@ -722,7 +815,14 @@ pub fn spawn_lcu_bridge(
                         {
                             *bridge.http_client.write().await = Some(client.clone());
                         }
-                        hydrate_snapshot(&bridge, &client).await;
+                        if !hydrate_snapshot(&bridge, &client).await {
+                            on_state_changed();
+                            tokio::select! {
+                                _ = creds_rx.changed() => {}
+                                _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+                            }
+                            continue;
+                        }
                         on_state_changed();
 
                         let (ev_tx, mut ev_rx) = mpsc::channel::<LcuWsEvent>(64);
@@ -733,9 +833,14 @@ pub fn spawn_lcu_bridge(
 
                         loop {
                             tokio::select! {
-                                Some(ev) = ev_rx.recv() => {
-                                    handle_lcu_ws_event(&bridge, &client, ev).await;
-                                    on_state_changed();
+                                maybe_ev = ev_rx.recv() => {
+                                    match maybe_ev {
+                                        Some(ev) => {
+                                            handle_lcu_ws_event(&bridge, &client, ev).await;
+                                            on_state_changed();
+                                        }
+                                        None => break,
+                                    }
                                 }
                                 Ok(()) = creds_rx.changed() => {
                                     let latest = creds_rx.borrow().clone();
@@ -752,6 +857,18 @@ pub fn spawn_lcu_bridge(
                         }
 
                         ws_handle.abort();
+                        {
+                            let mut st = bridge.state.write().await;
+                            if st.lcu_connected {
+                                st.lcu_connected = false;
+                                st.gameflow_phase = "None".to_string();
+                                st.ready_check = None;
+                                st.champ_select_raw = None;
+                                drop(st);
+                                bridge.broadcast_snapshot().await;
+                                on_state_changed();
+                            }
+                        }
                     }
                     Err(e) => {
                         log::error!("Failed to initialize LCU HTTP client: {e}");
@@ -779,11 +896,19 @@ pub fn spawn_lcu_bridge(
     })
 }
 
-async fn hydrate_snapshot(bridge: &Arc<AppBridge>, client: &LcuHttpClient) {
-    let phase = client
-        .get_gameflow_phase()
-        .await
-        .unwrap_or_else(|_| "None".to_string());
+async fn hydrate_snapshot(bridge: &Arc<AppBridge>, client: &LcuHttpClient) -> bool {
+    let Ok(phase) = client.get_gameflow_phase().await else {
+        let mut st = bridge.state.write().await;
+        if st.lcu_connected {
+            st.lcu_connected = false;
+            st.gameflow_phase = "None".to_string();
+            st.ready_check = None;
+            st.champ_select_raw = None;
+            drop(st);
+            bridge.broadcast_snapshot().await;
+        }
+        return false;
+    };
     let ready_check = client.get_ready_check().await.ok();
     let champ_select = if phase == "ChampSelect" {
         client.get_champ_select_session().await.ok()
@@ -807,13 +932,18 @@ async fn hydrate_snapshot(bridge: &Arc<AppBridge>, client: &LcuHttpClient) {
     let perks = client.get_perks().await.unwrap_or_default();
 
     let now = now_epoch_ms();
+    let now_inst = Instant::now();
     let mut st = bridge.state.write().await;
     st.lcu_connected = true;
     st.gameflow_phase = phase;
     st.ready_check = ready_check;
-    st.ready_check_observed_at_ms = now;
+    st.ready_check_observed_at = Some(now_inst);
+    st.champ_select_phase_end_ms = champ_select
+        .as_ref()
+        .map(|cs| now + cs.timer.adjusted_time_left_in_phase.max(0))
+        .unwrap_or(0);
     st.champ_select_raw = champ_select;
-    st.champ_select_observed_at_ms = now;
+    st.champ_select_observed_at = Some(now_inst);
     st.rune_pages_raw = rune_pages;
     st.current_rune_page_id = current_page;
     if let Some(i) = inv {
@@ -828,6 +958,7 @@ async fn hydrate_snapshot(bridge: &Arc<AppBridge>, client: &LcuHttpClient) {
     drop(st);
 
     bridge.broadcast_snapshot().await;
+    true
 }
 
 async fn handle_lcu_ws_event(
@@ -838,6 +969,7 @@ async fn handle_lcu_ws_event(
     match ev {
         LcuWsEvent::GameflowPhase(new_phase) => {
             let mut entered_champ_select = false;
+            let mut needs_perks_meta = false;
             {
                 let mut st = bridge.state.write().await;
                 let prev = st.gameflow_phase.clone();
@@ -847,20 +979,37 @@ async fn handle_lcu_ws_event(
                 }
                 if new_phase != "ChampSelect" {
                     st.champ_select_raw = None;
+                    st.champ_select_phase_end_ms = 0;
+                    st.pickable_champion_ids.clear();
+                    st.bannable_champion_ids.clear();
                 } else if prev != "ChampSelect" {
                     entered_champ_select = true;
+                }
+                if st.perks_metadata.styles.is_empty() {
+                    needs_perks_meta = true;
+                }
+            }
+            if needs_perks_meta {
+                let styles = client.get_perk_styles().await.unwrap_or_default();
+                let perks = client.get_perks().await.unwrap_or_default();
+                if !styles.is_empty() {
+                    let mut st = bridge.state.write().await;
+                    st.perks_metadata = build_perks_metadata("live".to_string(), &styles, &perks);
                 }
             }
             if entered_champ_select {
                 let pickable = client.get_pickable_champion_ids().await.unwrap_or_default();
                 let bannable = client.get_bannable_champion_ids().await.unwrap_or_default();
                 let sess = client.get_champ_select_session().await.ok();
+                let now = now_epoch_ms();
                 let mut st = bridge.state.write().await;
                 st.pickable_champion_ids = pickable;
                 st.bannable_champion_ids = bannable;
                 if let Some(s) = sess {
+                    st.champ_select_phase_end_ms =
+                        now + s.timer.adjusted_time_left_in_phase.max(0);
                     st.champ_select_raw = Some(s);
-                    st.champ_select_observed_at_ms = now_epoch_ms();
+                    st.champ_select_observed_at = Some(Instant::now());
                 }
             }
             bridge.broadcast_snapshot().await;
@@ -869,7 +1018,7 @@ async fn handle_lcu_ws_event(
             let dto_opt = {
                 let mut st = bridge.state.write().await;
                 st.ready_check = rc_opt;
-                st.ready_check_observed_at_ms = now_epoch_ms();
+                st.ready_check_observed_at = Some(Instant::now());
                 st.to_ready_check_dto()
             };
             if let Ok(val) = serde_json::to_value(dto_opt) {
@@ -877,10 +1026,15 @@ async fn handle_lcu_ws_event(
             }
         }
         LcuWsEvent::ChampSelectSession(sess_opt) => {
+            let now = now_epoch_ms();
             let dto_opt = {
                 let mut st = bridge.state.write().await;
+                st.champ_select_phase_end_ms = sess_opt
+                    .as_ref()
+                    .map(|s| now + s.timer.adjusted_time_left_in_phase.max(0))
+                    .unwrap_or(0);
                 st.champ_select_raw = sess_opt;
-                st.champ_select_observed_at_ms = now_epoch_ms();
+                st.champ_select_observed_at = Some(Instant::now());
                 st.to_champ_select_dto()
             };
             if let Ok(val) = serde_json::to_value(dto_opt) {
@@ -905,7 +1059,13 @@ async fn handle_lcu_ws_event(
         LcuWsEvent::CurrentRunePage(page_opt) => {
             let update = {
                 let mut st = bridge.state.write().await;
-                st.current_rune_page_id = page_opt.map(|p| p.id);
+                let active_id = page_opt.map(|p| p.id);
+                st.current_rune_page_id = active_id;
+                for p in &mut st.rune_pages_raw {
+                    let active = Some(p.id) == active_id;
+                    p.is_active = active;
+                    p.current = active;
+                }
                 RunesUpdateDto {
                     rune_pages: st.rune_pages_raw.iter().map(RunePageDto::from).collect(),
                     current_rune_page_id: st.current_rune_page_id,

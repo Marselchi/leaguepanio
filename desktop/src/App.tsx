@@ -67,6 +67,7 @@ export default function App() {
   const [tab, setTab] = useState<"dashboard" | "settings">("dashboard");
   const [state, setState] = useState<DashboardState | null>(null);
   const [pairing, setPairing] = useState<ActivePairingSession | null>(null);
+  const [pairingDeviceCountBaseline, setPairingDeviceCountBaseline] = useState<number>(0);
   const [secondsLeft, setSecondsLeft] = useState(0);
   const [leaguePathInput, setLeaguePathInput] = useState("");
   const [lanPortInput, setLanPortInput] = useState("38443");
@@ -88,18 +89,25 @@ export default function App() {
     setErrorMsg(null);
     try {
       const session = await invoke<ActivePairingSession>("generate_pairing_qr");
+      setPairingDeviceCountBaseline(state?.pairedDevices.length ?? 0);
       setPairing(session);
       setTab("dashboard");
     } catch (err) {
       setErrorMsg(String(err));
     }
-  }, []);
+  }, [state?.pairedDevices.length]);
 
   useEffect(() => {
     void loadState();
 
     const unlistenState = listen<DashboardState>("desktop-state-updated", (event) => {
       setState(event.payload);
+      setPairing((prev) => {
+        if (!prev) return null;
+        return event.payload.pairedDevices.length > pairingDeviceCountBaseline
+          ? null
+          : prev;
+      });
     });
     const unlistenQr = listen("open-qr-pairing", () => {
       void handleGenerateQr();
@@ -109,7 +117,7 @@ export default function App() {
       void unlistenState.then((fn) => fn());
       void unlistenQr.then((fn) => fn());
     };
-  }, [loadState, handleGenerateQr]);
+  }, [loadState, handleGenerateQr, pairingDeviceCountBaseline]);
 
   useEffect(() => {
     if (!pairing) {
@@ -141,19 +149,29 @@ export default function App() {
   };
 
   const handleBrowseLeagueDir = async () => {
-    const selected = await open({
-      directory: true,
-      multiple: false,
-      title: "Select League of Legends Folder",
-    });
-    if (typeof selected === "string") {
-      setLeaguePathInput(selected);
+    setErrorMsg(null);
+    try {
+      const selected = await open({
+        directory: true,
+        multiple: false,
+        title: "Select League of Legends Folder",
+      });
+      if (typeof selected === "string") {
+        setLeaguePathInput(selected);
+      }
+    } catch (err) {
+      setErrorMsg(String(err));
     }
   };
 
   const handleSaveSettings = async () => {
     setErrorMsg(null);
-    const parsedPort = Number(lanPortInput);
+    const trimmedPort = lanPortInput.trim();
+    if (!/^\d+$/.test(trimmedPort)) {
+      setErrorMsg("LAN port must be an integer between 1024 and 65535.");
+      return;
+    }
+    const parsedPort = Number(trimmedPort);
     if (!Number.isInteger(parsedPort) || parsedPort < 1024 || parsedPort > 65535) {
       setErrorMsg("LAN port must be an integer between 1024 and 65535.");
       return;
@@ -165,6 +183,8 @@ export default function App() {
         lanPort: parsedPort,
       });
       setState(updated);
+      setLeaguePathInput(updated.leaguePath ?? "");
+      setLanPortInput(String(updated.lanPort));
     } catch (err) {
       setErrorMsg(String(err));
     } finally {
@@ -400,8 +420,11 @@ export default function App() {
           </div>
 
           <div className="toggle-row">
-            <span className="meta-label">Start with Windows</span>
+            <label className="meta-label" htmlFor="autostart-toggle">
+              Start with Windows
+            </label>
             <input
+              id="autostart-toggle"
               type="checkbox"
               checked={state?.autostartEnabled ?? false}
               onChange={(e) => void handleToggleAutostart(e.target.checked)}

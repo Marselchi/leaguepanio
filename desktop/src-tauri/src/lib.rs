@@ -69,27 +69,35 @@ struct DashboardStateDto {
 }
 
 fn make_tray_rgba_icon(color: TrayColor) -> Image<'static> {
+    let base = tauri::include_image!("icons/32x32.png");
     let size = 32usize;
-    let mut rgba = vec![0u8; size * size * 4];
+    let mut rgba = if base.width() == 32 && base.height() == 32 {
+        base.rgba().to_vec()
+    } else {
+        vec![0u8; size * size * 4]
+    };
+
     let (r, g, b) = match color {
         TrayColor::Gray => (123u8, 135u8, 148u8),
         TrayColor::Green => (34u8, 197u8, 94u8),
         TrayColor::Blue => (59u8, 130u8, 246u8),
     };
-    let cx = (size as f32 - 1.0) / 2.0;
-    let cy = (size as f32 - 1.0) / 2.0;
-    let outer = 13.5f32;
-    let ring = 10.5f32;
+
+    // Draw a crisp status badge in the bottom-right corner over the Lux portrait icon
+    let cx = 25.0f32;
+    let cy = 25.0f32;
+    let outer = 6.2f32;
+    let inner = 4.4f32;
 
     for y in 0..size {
         for x in 0..size {
             let d = ((x as f32 - cx).powi(2) + (y as f32 - cy).powi(2)).sqrt();
             let idx = (y * size + x) * 4;
             if d <= outer {
-                if d >= ring {
-                    rgba[idx] = 15;
-                    rgba[idx + 1] = 23;
-                    rgba[idx + 2] = 42;
+                if d >= inner {
+                    rgba[idx] = 11;
+                    rgba[idx + 1] = 17;
+                    rgba[idx + 2] = 32;
                     rgba[idx + 3] = 255;
                 } else {
                     rgba[idx] = r;
@@ -185,8 +193,8 @@ fn schedule_ui_and_tray_refresh(app: AppHandle) {
 
 fn show_main_window<R: Runtime>(app: &AppHandle<R>) {
     if let Some(window) = app.get_webview_window("main") {
-        let _ = window.show();
         let _ = window.unminimize();
+        let _ = window.show();
         let _ = window.set_focus();
     }
 }
@@ -293,20 +301,36 @@ async fn update_settings(
         }
     });
 
-    let port_changed = {
+    let (prev_port, prev_path, port_changed) = {
         let mut id = state.identity.lock().await;
+        let prev_port = id.lan_port;
+        let prev_path = id.league_path.clone();
         let changed = id.lan_port != lan_port;
         id.league_path = cleaned_path.clone();
         id.lan_port = lan_port;
-        save_identity(&state.paths, &id)?;
-        changed
+        (prev_port, prev_path, changed)
     };
+
+    if port_changed {
+        if let Err(err) = restart_lan_services(app.clone(), state.inner().clone()).await {
+            {
+                let mut id = state.identity.lock().await;
+                id.lan_port = prev_port;
+                id.league_path = prev_path;
+            }
+            let _ = restart_lan_services(app.clone(), state.inner().clone()).await;
+            return Err(err);
+        }
+    }
+
+    {
+        let id = state.identity.lock().await;
+        save_identity(&state.paths, &id)?;
+    }
 
     let _ = state.user_path_tx.send(cleaned_path);
 
-    if port_changed {
-        restart_lan_services(app.clone(), state.inner().clone()).await?;
-    } else {
+    if !port_changed {
         schedule_ui_and_tray_refresh(app.clone());
     }
 
@@ -523,11 +547,17 @@ pub fn run() {
 
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match event {
+            WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
                 let _ = window.hide();
             }
+            WindowEvent::Resized(_) => {
+                if window.is_minimized().unwrap_or(false) {
+                    let _ = window.hide();
+                }
+            }
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             get_dashboard_state,
