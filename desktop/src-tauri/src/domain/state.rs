@@ -594,11 +594,31 @@ impl AppBridge {
             return Ok(());
         }
 
+        let fallback_action_id = {
+            let st = self.state.read().await;
+            st.champ_select_raw
+                .as_ref()
+                .and_then(resolve_local_player_action)
+                .filter(|a| !a.completed)
+                .map(|a| a.action_id)
+        };
+
         let client = client_opt.ok_or_else(ActionError::disconnected)?;
-        client
-            .bench_swap(champion_id)
-            .await
-            .map_err(ActionError::from_lcu)
+        match client.bench_swap(champion_id).await {
+            Ok(()) => Ok(()),
+            Err(err) => {
+                if let Some(action_id) = fallback_action_id {
+                    if client
+                        .patch_champ_select_action(action_id, champion_id, true)
+                        .await
+                        .is_ok()
+                    {
+                        return Ok(());
+                    }
+                }
+                Err(ActionError::from_lcu(err))
+            }
+        }
     }
 
     pub async fn action_reroll(&self) -> Result<(), ActionError> {
@@ -1147,20 +1167,49 @@ async fn handle_lcu_ws_event(
             }
         }
         LcuWsEvent::ChampSelectSession(sess_opt) => {
+            let should_fetch_pickable = {
+                let st = bridge.state.read().await;
+                sess_opt.as_ref().is_some_and(|s| {
+                    st.pickable_champion_ids.is_empty() || s.bench_enabled
+                })
+            };
+            let refreshed_pickable = if should_fetch_pickable {
+                client.get_pickable_champion_ids().await.ok()
+            } else {
+                None
+            };
+
             let now = now_epoch_ms();
-            let dto_opt = {
+            let (dto_opt, pickable_changed) = {
                 let mut st = bridge.state.write().await;
+                let mut changed = false;
+                if let Some(p) = refreshed_pickable {
+                    if p != st.pickable_champion_ids {
+                        st.pickable_champion_ids = p;
+                        changed = true;
+                    }
+                }
                 st.champ_select_phase_end_ms = sess_opt
                     .as_ref()
                     .map(|s| now + s.timer.adjusted_time_left_in_phase.max(0))
                     .unwrap_or(0);
                 st.champ_select_raw = sess_opt;
                 st.champ_select_observed_at = Some(Instant::now());
-                st.to_champ_select_dto()
+                (st.to_champ_select_dto(), changed)
             };
+            if pickable_changed {
+                bridge.broadcast_snapshot().await;
+            }
             if let Ok(val) = serde_json::to_value(dto_opt) {
                 bridge.emit_event("CHAMP_SELECT_UPDATE", val);
             }
+        }
+        LcuWsEvent::PickableChampions(ids) => {
+            {
+                let mut st = bridge.state.write().await;
+                st.pickable_champion_ids = ids;
+            }
+            bridge.broadcast_snapshot().await;
         }
         LcuWsEvent::RunePages(pages) => {
             let update = {

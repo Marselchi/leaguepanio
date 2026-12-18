@@ -158,8 +158,21 @@ fun ChampSelectScreen(
     val runesEnabled = champSelect.runesEnabled && !isMayhem
     val myMember = champSelect.myTeam.firstOrNull { it.isLocalPlayer }
     val myChampionId = (myMember?.championId ?: 0).takeIf { it > 0 }
+        ?: (myMember?.championPickIntent ?: 0).takeIf { it > 0 }
         ?: (mySpells?.championId ?: 0)
     val myChampion = champById[myChampionId]
+    val aramPersonalCards = remember(pickableIds, champSelect.benchChampionIds, myChampionId, isAramMode) {
+        if (!isAramMode) emptyList()
+        else {
+            val cards = pickableIds.filter {
+                it > 0 && it != myChampionId && it !in champSelect.benchChampionIds
+            }
+            if (cards.size in 1..8) cards else emptyList()
+        }
+    }
+    var swapPickerTarget by remember {
+        mutableStateOf<Pair<TeamMemberDto, List<AvailableSwapDto>>?>(null)
+    }
 
     Scaffold(
         bottomBar = {
@@ -461,17 +474,23 @@ fun ChampSelectScreen(
                         ) {
                             TeamColumn(
                                 members = champSelect.myTeam,
+                                champById = champById,
                                 ddragon = ddragon,
                                 availableSwaps = champSelect.availableSwaps,
                                 busy = busy,
+                                onOpenSwapChooser = { member, swaps ->
+                                    swapPickerTarget = member to swaps
+                                },
                                 onRespondSwap = onRespondSwap,
                                 modifier = Modifier.weight(1f)
                             )
                             TeamColumn(
                                 members = champSelect.theirTeam,
+                                champById = champById,
                                 ddragon = ddragon,
                                 availableSwaps = emptyList(),
                                 busy = busy,
+                                onOpenSwapChooser = null,
                                 onRespondSwap = null,
                                 modifier = Modifier.weight(1f)
                             )
@@ -540,6 +559,62 @@ fun ChampSelectScreen(
                                 )
                                 Spacer(Modifier.width(6.dp))
                                 Text("Реролл (${champSelect.rerollsRemaining})")
+                            }
+                        }
+                    }
+                }
+
+                if (aramPersonalCards.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, ArcaneBlue.copy(alpha = 0.5f))
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "Ваши карты (${aramPersonalCards.size})",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = ArcaneBlue
+                            )
+                            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                items(aramPersonalCards, key = { it }) { cardId ->
+                                    val cardChamp = champById[cardId]
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier
+                                            .width(66.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable(enabled = !busy) {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                onBenchSwap(cardId)
+                                            }
+                                            .padding(2.dp)
+                                    ) {
+                                        AsyncImage(
+                                            model = ddragon.championIconUrl(cardId),
+                                            contentDescription = cardChamp?.name ?: "Card $cardId",
+                                            modifier = Modifier
+                                                .size(54.dp)
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                                .border(1.5.dp, ArcaneBlue, RoundedCornerShape(8.dp))
+                                        )
+                                        Spacer(Modifier.height(3.dp))
+                                        Text(
+                                            text = cardChamp?.name ?: "#$cardId",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            textAlign = TextAlign.Center
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -698,6 +773,98 @@ fun ChampSelectScreen(
             onDismiss = { showSpellSheet = false }
         )
     }
+
+    swapPickerTarget?.let { (ally, allySwaps) ->
+        val allyChampId = if (ally.championId > 0) ally.championId else ally.championPickIntent
+        val allyChampName = if (allyChampId > 0) champById[allyChampId]?.name else null
+        val tradeSwap = allySwaps.firstOrNull { it.kind == "trade" }
+        val orderSwap = allySwaps.firstOrNull { it.kind == "pickOrder" }
+        AlertDialog(
+            onDismissRequest = { swapPickerTarget = null },
+            title = {
+                Text(
+                    text = if (allyChampName != null) {
+                        "Обмен: ${ally.displayName} ($allyChampName)"
+                    } else {
+                        "Обмен: ${ally.displayName}"
+                    },
+                    color = HextechGold,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(
+                        enabled = !busy && tradeSwap != null,
+                        onClick = {
+                            if (tradeSwap != null) {
+                                onRespondSwap("trade", tradeSwap.id, "request")
+                                swapPickerTarget = null
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "Обмен персонажами",
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (tradeSwap != null) {
+                                    "Поменяться выбранным чемпионом"
+                                } else {
+                                    "Доступно после выбора чемпионов"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    OutlinedButton(
+                        enabled = !busy && orderSwap != null,
+                        onClick = {
+                            if (orderSwap != null) {
+                                onRespondSwap("pickOrder", orderSwap.id, "request")
+                                swapPickerTarget = null
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "Обмен позицией (очередь пика)",
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = if (orderSwap != null) {
+                                    "Поменяться очередью выбора"
+                                } else {
+                                    "Недоступно в этом режиме или фазе"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { swapPickerTarget = null }) {
+                    Text("Закрыть")
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -730,9 +897,11 @@ private fun BansRow(
 @Composable
 private fun TeamColumn(
     members: List<TeamMemberDto>,
+    champById: Map<Int, ChampionSummary>,
     ddragon: DataDragonRepository,
     availableSwaps: List<AvailableSwapDto>,
     busy: Boolean,
+    onOpenSwapChooser: ((TeamMemberDto, List<AvailableSwapDto>) -> Unit)?,
     onRespondSwap: ((String, Long, String) -> Unit)?,
     modifier: Modifier = Modifier
 ) {
@@ -745,7 +914,9 @@ private fun TeamColumn(
     ) {
         members.forEach { m ->
             val champId = if (m.championId > 0) m.championId else m.championPickIntent
+            val champName = if (champId > 0) champById[champId]?.name else null
             val cellSwaps = if (m.isLocalPlayer) emptyList() else swapsByCell[m.cellId].orEmpty()
+            val sentSwap = cellSwaps.firstOrNull { it.state.equals("SENT", ignoreCase = true) }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -760,60 +931,57 @@ private fun TeamColumn(
             ) {
                 AsyncImage(
                     model = if (champId > 0) ddragon.championIconUrl(champId) else null,
-                    contentDescription = m.displayName,
+                    contentDescription = champName ?: m.displayName,
                     modifier = Modifier
-                        .size(24.dp)
+                        .size(26.dp)
                         .clip(RoundedCornerShape(4.dp))
                         .background(MaterialTheme.colorScheme.surfaceVariant)
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = m.displayName,
+                        text = if (champName != null) champName else m.displayName,
                         style = MaterialTheme.typography.labelSmall,
-                        fontWeight = if (m.isLocalPlayer) FontWeight.Bold else FontWeight.Normal,
+                        fontWeight = if (m.isLocalPlayer || champName != null) FontWeight.SemiBold else FontWeight.Normal,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    if (m.assignedPosition.isNotBlank()) {
+                    val subtitle = buildList {
+                        if (champName != null) add(m.displayName)
+                        if (m.assignedPosition.isNotBlank()) add(m.assignedPosition.uppercase())
+                    }.joinToString(" • ")
+                    if (subtitle.isNotBlank()) {
                         Text(
-                            text = m.assignedPosition.uppercase(),
+                            text = subtitle,
                             style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
                 if (cellSwaps.isNotEmpty() && onRespondSwap != null) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        cellSwaps.take(2).forEach { swapItem ->
-                            val isSent = swapItem.state.equals("SENT", ignoreCase = true)
-                            val label = when {
-                                isSent -> "Отм."
-                                swapItem.kind == "pickOrder" -> "Порядок"
-                                else -> "Чемп."
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = if (isSent) MaterialTheme.colorScheme.surfaceVariant else ArcaneBlue.copy(alpha = 0.22f),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isSent) MaterialTheme.colorScheme.outlineVariant else ArcaneBlue
-                                ),
-                                modifier = Modifier.clickable(enabled = !busy) {
-                                    onRespondSwap(
-                                        swapItem.kind,
-                                        swapItem.id,
-                                        if (isSent) "cancel" else "request"
-                                    )
-                                }
-                            ) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (isSent) MaterialTheme.colorScheme.onSurfaceVariant else ArcaneBlue,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                                )
+                    val isSent = sentSwap != null
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (isSent) MaterialTheme.colorScheme.surfaceVariant else ArcaneBlue.copy(alpha = 0.22f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isSent) MaterialTheme.colorScheme.outlineVariant else ArcaneBlue
+                        ),
+                        modifier = Modifier.clickable(enabled = !busy) {
+                            if (sentSwap != null) {
+                                onRespondSwap(sentSwap.kind, sentSwap.id, "cancel")
+                            } else {
+                                onOpenSwapChooser?.invoke(m, cellSwaps)
                             }
                         }
+                    ) {
+                        Text(
+                            text = if (isSent) "Отм." else "Обмен",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isSent) MaterialTheme.colorScheme.onSurfaceVariant else ArcaneBlue,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                        )
                     }
                 }
             }
