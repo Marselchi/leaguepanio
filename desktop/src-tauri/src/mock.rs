@@ -82,18 +82,38 @@ impl MockLcuState {
         ];
 
         let perks = vec![
-            LcuPerkInfo {
-                id: 8005,
-                name: "Press the Attack".into(),
-                short_desc: "Hitting an enemy champion 3 consecutive times deals bonus damage.".into(),
-                icon_path: "/lol-game-data/assets/v1/perk-images/Styles/Precision/PressTheAttack/PressTheAttack.png".into(),
-            },
-            LcuPerkInfo {
-                id: 8010,
-                name: "Conqueror".into(),
-                short_desc: "Gain Adaptive Force per stack when damaging champions.".into(),
-                icon_path: "/lol-game-data/assets/v1/perk-images/Styles/Precision/Conqueror/Conqueror.png".into(),
-            },
+            LcuPerkInfo { id: 8005, name: "Решительное наступление".into(), short_desc: "".into(), icon_path: "/lol-game-data/assets/v1/perk-images/Styles/Precision/PressTheAttack/PressTheAttack.png".into() },
+            LcuPerkInfo { id: 8008, name: "Смертельный темп".into(), short_desc: "".into(), icon_path: "/lol-game-data/assets/v1/perk-images/Styles/Precision/LethalTempo/LethalTempoTemp.png".into() },
+            LcuPerkInfo { id: 8021, name: "Искусное лавирование".into(), short_desc: "".into(), icon_path: "/lol-game-data/assets/v1/perk-images/Styles/Precision/FleetFootwork/FleetFootwork.png".into() },
+            LcuPerkInfo { id: 8010, name: "Завоеватель".into(), short_desc: "".into(), icon_path: "/lol-game-data/assets/v1/perk-images/Styles/Precision/Conqueror/Conqueror.png".into() },
+            LcuPerkInfo { id: 9101, name: "Поглощение жизни".into(), short_desc: "".into(), icon_path: "/lol-game-data/assets/v1/perk-images/Styles/Precision/AbsorbLife/AbsorbLife.png".into() },
+            LcuPerkInfo { id: 9111, name: "Триумф".into(), short_desc: "".into(), icon_path: "/lol-game-data/assets/v1/perk-images/Styles/Precision/Triumph.png".into() },
+            LcuPerkInfo { id: 8009, name: "Присутствие духа".into(), short_desc: "".into(), icon_path: "/lol-game-data/assets/v1/perk-images/Styles/Precision/PresenceOfMind/PresenceOfMind.png".into() },
+            LcuPerkInfo { id: 9104, name: "Легенда: рвение".into(), short_desc: "".into(), icon_path: "/lol-game-data/assets/v1/perk-images/Styles/Precision/LegendAlacrity/LegendAlacrity.png".into() },
+            LcuPerkInfo { id: 9105, name: "Легенда: ускорение".into(), short_desc: "".into(), icon_path: "/lol-game-data/assets/v1/perk-images/Styles/Precision/LegendHaste/LegendHaste.png".into() },
+            LcuPerkInfo { id: 9103, name: "Легенда: родословная".into(), short_desc: "".into(), icon_path: "/lol-game-data/assets/v1/perk-images/Styles/Precision/LegendBloodline/LegendBloodline.png".into() },
+            LcuPerkInfo { id: 8014, name: "Удар милосердия".into(), short_desc: "".into(), icon_path: "/lol-game-data/assets/v1/perk-images/Styles/Precision/CoupDeGrace/CoupDeGrace.png".into() },
+            LcuPerkInfo { id: 8017, name: "Реванш".into(), short_desc: "".into(), icon_path: "/lol-game-data/assets/v1/perk-images/Styles/Precision/CutDown/CutDown.png".into() },
+            LcuPerkInfo { id: 8299, name: "Последний рубеж".into(), short_desc: "".into(), icon_path: "/lol-game-data/assets/v1/perk-images/Styles/Sorcery/LastStand/LastStand.png".into() },
+            LcuPerkInfo { id: 8214, name: "Призыв Пушинки".into(), short_desc: "".into(), icon_path: "/lol-game-data/assets/v1/perk-images/Styles/Sorcery/SummonAery/SummonAery.png".into() },
+            LcuPerkInfo { id: 8229, name: "Магическая комета".into(), short_desc: "".into(), icon_path: "/lol-game-data/assets/v1/perk-images/Styles/Sorcery/ArcaneComet/ArcaneComet.png".into() },
+            LcuPerkInfo { id: 8230, name: "Фазовый рывок".into(), short_desc: "".into(), icon_path: "/lol-game-data/assets/v1/perk-images/Styles/Sorcery/PhaseRush/PhaseRush.png".into() },
+            LcuPerkInfo { id: 8224, name: "Сфера уничтожения".into(), short_desc: "".into(), icon_path: "/lol-game-data/assets/v1/perk-images/Styles/Sorcery/NullifyingOrb/Pokeshield.png".into() },
+            LcuPerkInfo { id: 8226, name: "Поток маны".into(), short_desc: "".into(), icon_path: "/lol-game-data/assets/v1/perk-images/Styles/Sorcery/ManaflowBand/ManaflowBand.png".into() },
+            LcuPerkInfo { id: 8275, name: "Сияющий плащ".into(), short_desc: "".into(), icon_path: "/lol-game-data/assets/v1/perk-images/Styles/Sorcery/NimbusCloak/6361.png".into() },
+            LcuPerkInfo { id: 8210, name: "Превосходство".into(), short_desc: "".into(), icon_path: "/lol-game-data/assets/v1/perk-images/Styles/Sorcery/Transcendence/Transcendence.png".into() },
+            LcuPerkInfo { id: 8234, name: "Быстрота".into(), short_desc: "".into(), icon_path: "/lol-game-data/assets/v1/perk-images/Styles/Sorcery/Celerity/CelerityTemp.png".into() },
+            LcuPerkInfo { id: 8233, name: "Абсолютная концентрация".into(), short_desc: "".into(), icon_path: "/lol-game-data/assets/v1/perk-images/Styles/Sorcery/AbsoluteFocus/AbsoluteFocus.png".into() },
+            LcuPerkInfo { id: 8237, name: "Ожог".into(), short_desc: "".into(), icon_path: "/lol-game-data/assets/v1/perk-images/Styles/Sorcery/Scorch/Scorch.png".into() },
+            LcuPerkInfo { id: 8232, name: "Хождение по воде".into(), short_desc: "".into(), icon_path: "/lol-game-data/assets/v1/perk-images/Styles/Sorcery/Waterwalking/Waterwalking.png".into() },
+            LcuPerkInfo { id: 8236, name: "Надвигающаяся буря".into(), short_desc: "".into(), icon_path: "/lol-game-data/assets/v1/perk-images/Styles/Sorcery/GatheringStorm/GatheringStorm.png".into() },
+            LcuPerkInfo { id: 5005, name: "Скорость атаки".into(), short_desc: "".into(), icon_path: "/lol-game-data/assets/v1/perk-images/StatMods/StatModsAttackSpeedIcon.png".into() },
+            LcuPerkInfo { id: 5007, name: "Ускорение умений".into(), short_desc: "".into(), icon_path: "/lol-game-data/assets/v1/perk-images/StatMods/StatModsCDRScalingIcon.png".into() },
+            LcuPerkInfo { id: 5008, name: "Адаптивная сила".into(), short_desc: "".into(), icon_path: "/lol-game-data/assets/v1/perk-images/StatMods/StatModsAdaptiveForceIcon.png".into() },
+            LcuPerkInfo { id: 5010, name: "Скорость передвижения".into(), short_desc: "".into(), icon_path: "/lol-game-data/assets/v1/perk-images/StatMods/StatModsMovementSpeedIcon.png".into() },
+            LcuPerkInfo { id: 5011, name: "Здоровье".into(), short_desc: "".into(), icon_path: "/lol-game-data/assets/v1/perk-images/StatMods/StatModsHealthScalingIcon.png".into() },
+            LcuPerkInfo { id: 5013, name: "Стойкость".into(), short_desc: "".into(), icon_path: "/lol-game-data/assets/v1/perk-images/StatMods/StatModsTenacityIcon.png".into() },
+            LcuPerkInfo { id: 5001, name: "Масштабирование от здоровья".into(), short_desc: "".into(), icon_path: "/lol-game-data/assets/v1/perk-images/StatMods/StatModsHealthPlusIcon.png".into() },
         ];
 
         let perks_metadata = build_perks_metadata("mock".into(), &styles, &perks);
@@ -260,11 +280,18 @@ impl MockLcuState {
                 phase: phase_label.to_string(),
                 total_time_in_phase: 30_000,
             },
-            pick_order_swaps: vec![LcuSwap {
-                id: 55,
-                cell_id: 0,
-                state: "RECEIVED".to_string(),
-            }],
+            pick_order_swaps: vec![
+                LcuSwap {
+                    id: 55,
+                    cell_id: 0,
+                    state: "RECEIVED".to_string(),
+                },
+                LcuSwap {
+                    id: 56,
+                    cell_id: 1,
+                    state: "AVAILABLE".to_string(),
+                },
+            ],
             trades: vec![],
             allow_duplicate_picks: false,
             is_custom_game: false,
@@ -366,7 +393,7 @@ impl MockLcuState {
         }
     }
 
-    pub fn handle_swap(&mut self, kind: &str, id: i64, accept: bool) -> Result<(), ActionError> {
+    pub fn handle_swap(&mut self, kind: &str, id: i64, action: &str) -> Result<(), ActionError> {
         let Some(sess) = &mut self.champ_select else {
             return Err(ActionError::conflict("NOT_YOUR_TURN", "No active session"));
         };
@@ -376,11 +403,14 @@ impl MockLcuState {
             &mut sess.trades
         };
         if let Some(item) = list.iter_mut().find(|s| s.id == id) {
-            item.state = if accept {
-                "ACCEPTED".to_string()
-            } else {
-                "DECLINED".to_string()
-            };
+            item.state = match action {
+                "accept" => "ACCEPTED",
+                "decline" => "DECLINED",
+                "request" => "SENT",
+                "cancel" => "AVAILABLE",
+                _ => "AVAILABLE",
+            }
+            .to_string();
             Ok(())
         } else {
             Err(ActionError::bad_request("INVALID_ACTION", "Swap not found"))

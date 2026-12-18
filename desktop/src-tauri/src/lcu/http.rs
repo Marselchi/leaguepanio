@@ -339,17 +339,23 @@ impl LcuHttpClient {
     pub async fn respond_pick_order_swap(
         &self,
         swap_id: i64,
-        accept: bool,
+        action: &str,
     ) -> Result<(), LcuHttpError> {
-        let action = if accept { "accept" } else { "decline" };
-        self.post_empty(&format!(
-            "/lol-champ-select/v1/pick-order-swaps/{swap_id}/{action}"
-        ))
-        .await
+        let session_path =
+            format!("/lol-champ-select/v1/session/pick-order-swaps/{swap_id}/{action}");
+        match self.post_empty(&session_path).await {
+            Ok(()) => Ok(()),
+            Err(LcuHttpError::Status { status: 404, .. }) => {
+                self.post_empty(&format!(
+                    "/lol-champ-select/v1/pick-order-swaps/{swap_id}/{action}"
+                ))
+                .await
+            }
+            Err(e) => Err(e),
+        }
     }
 
-    pub async fn respond_trade(&self, trade_id: i64, accept: bool) -> Result<(), LcuHttpError> {
-        let action = if accept { "accept" } else { "decline" };
+    pub async fn respond_trade(&self, trade_id: i64, action: &str) -> Result<(), LcuHttpError> {
         self.post_empty(&format!(
             "/lol-champ-select/v1/session/trades/{trade_id}/{action}"
         ))

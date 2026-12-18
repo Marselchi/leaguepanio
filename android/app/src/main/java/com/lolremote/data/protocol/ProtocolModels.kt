@@ -129,6 +129,15 @@ data class IncomingSwapDto(
 )
 
 @Serializable
+data class AvailableSwapDto(
+    val kind: String,
+    val id: Long,
+    val cellId: Long,
+    val targetLabel: String = "",
+    val state: String = ""
+)
+
+@Serializable
 data class ChampSelectDto(
     val phaseName: String = "",
     val phaseEndTimeMs: Long = 0L,
@@ -142,6 +151,7 @@ data class ChampSelectDto(
     val theirTeamBans: List<Int> = emptyList(),
     val mySelection: MySelectionDto? = null,
     val incomingSwap: IncomingSwapDto? = null,
+    val availableSwaps: List<AvailableSwapDto> = emptyList(),
     val allowDuplicatePicks: Boolean = false
 )
 

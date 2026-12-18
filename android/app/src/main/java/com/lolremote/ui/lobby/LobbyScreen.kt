@@ -87,7 +87,7 @@ fun LobbyScreen(
                 )
                 Text(
                     text = if (phase == "Matchmaking") {
-                        "Держите включённым «Активное наблюдение за очередью», чтобы получать уведомление на экран блокировки при нахождении матча."
+                        "Включите «Показывать уведомления», чтобы получать сигнал о найденном матче даже при выключенном экране."
                     } else if (phase == "InProgress" || phase == "Loading") {
                         "Дистанционные действия заблокированы во время игры."
                     } else {
@@ -126,12 +126,12 @@ fun LobbyScreen(
                     )
                     Column {
                         Text(
-                            text = "Активное наблюдение за очередью",
+                            text = "Показывать уведомления",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "Держит WebSocket в фоне и оповещает о найденном матче",
+                            text = "Держит подключение в фоне и оповещает о найденном матче",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

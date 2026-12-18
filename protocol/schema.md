@@ -233,7 +233,7 @@ Update D (`spell1Id`) and F (`spell2Id`) Summoner Spells.
 
 ### 4.8 `POST /api/v1/actions/champ-select/swap`
 
-Accept or decline an incoming pick-order swap or champion trade.
+Request, accept, decline, or cancel a pick-order swap or champion trade.
 
 **Request:**
 ```json
@@ -243,7 +243,7 @@ Accept or decline an incoming pick-order swap or champion trade.
   "decision": "accept"
 }
 ```
-(`kind`: `"pickOrder"` | `"trade"`, `decision`: `"accept"` | `"decline"`)
+(`kind`: `"pickOrder"` | `"trade"`, `decision`: `"accept"` | `"decline"` | `"request"` | `"cancel"`)
 
 **Response (`200 OK`):** `{ "ok": true }`
 
@@ -378,7 +378,16 @@ Sent immediately upon WebSocket connection and on major gameflow phase transitio
         "championId": 157,
         "smiteLocked": false
       },
-      "incomingSwap": null
+      "incomingSwap": null,
+      "availableSwaps": [
+        {
+          "kind": "pickOrder",
+          "id": 55,
+          "cellId": 0,
+          "targetLabel": "Ally 1",
+          "state": "AVAILABLE"
+        }
+      ]
     },
     "runePages": [
       {

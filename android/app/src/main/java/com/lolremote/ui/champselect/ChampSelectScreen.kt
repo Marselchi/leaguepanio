@@ -30,6 +30,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.lolremote.data.assets.ChampionSummary
 import com.lolremote.data.assets.DataDragonRepository
+import com.lolremote.data.protocol.AvailableSwapDto
 import com.lolremote.data.protocol.ChampSelectDto
 import com.lolremote.data.protocol.RunePageDto
 import com.lolremote.data.protocol.TeamMemberDto
@@ -42,14 +43,14 @@ import kotlinx.coroutines.delay
 import kotlin.math.ceil
 import kotlin.math.max
 
-private enum class ChampFilter(val label: String, val tag: String?) {
+private enum class ChampFilter(val label: String, val lane: String?) {
     ALL("Все", null),
     OWNED("Доступные", null),
-    FIGHTER("Топ / Воин", "Fighter"),
-    JUNGLE("Убийцы", "Assassin"),
-    MAGE("Мид / Маг", "Mage"),
-    MARKSMAN("Бот / Стрелок", "Marksman"),
-    SUPPORT("Поддержка", "Support")
+    TOP("Топ", "TOP"),
+    JUNGLE("Лес", "JUNGLE"),
+    MIDDLE("Мид", "MIDDLE"),
+    BOTTOM("Бот", "BOTTOM"),
+    SUPPORT("Поддержка", "UTILITY")
 }
 
 @Composable
@@ -127,16 +128,19 @@ fun ChampSelectScreen(
 
     val filteredChamps = remember(champions, searchQuery, activeFilter, isBanTurn, pickableSet, bannableSet) {
         val allowedSet = if (isBanTurn) bannableSet else pickableSet
+        val q = searchQuery.trim()
         champions.filter { champ ->
-            val matchesSearch = searchQuery.isBlank() ||
-                champ.name.contains(searchQuery.trim(), ignoreCase = true)
+            val matchesSearch = q.isBlank() ||
+                champ.name.contains(q, ignoreCase = true) ||
+                champ.nameEn.contains(q, ignoreCase = true) ||
+                champ.keyString.contains(q, ignoreCase = true)
             val matchesOwned = when {
                 activeFilter == ChampFilter.OWNED && pickableSet.isNotEmpty() -> champ.id in pickableSet
                 allowedSet.isNotEmpty() -> champ.id in allowedSet
                 else -> true
             }
-            val matchesTag = activeFilter.tag == null || champ.tags.contains(activeFilter.tag)
-            matchesSearch && matchesOwned && matchesTag
+            val matchesLane = activeFilter.lane == null || activeFilter.lane in champ.lanes
+            matchesSearch && matchesOwned && matchesLane
         }
     }
 
@@ -400,11 +404,17 @@ fun ChampSelectScreen(
                             TeamColumn(
                                 members = champSelect.myTeam,
                                 ddragon = ddragon,
+                                availableSwaps = champSelect.availableSwaps,
+                                busy = busy,
+                                onRespondSwap = onRespondSwap,
                                 modifier = Modifier.weight(1f)
                             )
                             TeamColumn(
                                 members = champSelect.theirTeam,
                                 ddragon = ddragon,
+                                availableSwaps = emptyList(),
+                                busy = busy,
+                                onRespondSwap = null,
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -540,14 +550,24 @@ private fun BansRow(
 private fun TeamColumn(
     members: List<TeamMemberDto>,
     ddragon: DataDragonRepository,
+    availableSwaps: List<AvailableSwapDto>,
+    busy: Boolean,
+    onRespondSwap: ((String, Long, String) -> Unit)?,
     modifier: Modifier = Modifier
 ) {
+    val swapsByCell = remember(availableSwaps) {
+        availableSwaps.groupBy { it.cellId }
+    }
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         members.forEach { m ->
             val champId = if (m.championId > 0) m.championId else m.championPickIntent
+            val cellSwaps = if (m.isLocalPlayer) emptyList() else swapsByCell[m.cellId].orEmpty()
+            val primarySwap = cellSwaps.firstOrNull { it.state == "SENT" }
+                ?: cellSwaps.firstOrNull { it.kind == "pickOrder" }
+                ?: cellSwaps.firstOrNull()
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -573,13 +593,39 @@ private fun TeamColumn(
                         text = m.displayName,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = if (m.isLocalPlayer) FontWeight.Bold else FontWeight.Normal,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     if (m.assignedPosition.isNotBlank()) {
                         Text(
                             text = m.assignedPosition.uppercase(),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                if (primarySwap != null && onRespondSwap != null) {
+                    val isSent = primarySwap.state == "SENT"
+                    Surface(
+                        shape = RoundedCornerShape(6.dp),
+                        color = if (isSent) MaterialTheme.colorScheme.surfaceVariant else ArcaneBlue.copy(alpha = 0.22f),
+                        border = BorderStroke(
+                            1.dp,
+                            if (isSent) MaterialTheme.colorScheme.outlineVariant else ArcaneBlue
+                        ),
+                        modifier = Modifier.clickable(enabled = !busy) {
+                            onRespondSwap(
+                                primarySwap.kind,
+                                primarySwap.id,
+                                if (isSent) "cancel" else "request"
+                            )
+                        }
+                    ) {
+                        Text(
+                            text = if (isSent) "Отмена" else "Обмен",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isSent) MaterialTheme.colorScheme.onSurfaceVariant else ArcaneBlue,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
                         )
                     }
                 }

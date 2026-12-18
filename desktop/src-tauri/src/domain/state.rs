@@ -493,13 +493,15 @@ impl AppBridge {
         decision: &str,
     ) -> Result<(), ActionError> {
         let client_opt = self.check_write_allowed().await?;
-        let accept = match decision {
-            "accept" => true,
-            "decline" => false,
+        let action = match decision {
+            "accept" => "accept",
+            "decline" => "decline",
+            "request" => "request",
+            "cancel" => "cancel",
             _ => {
                 return Err(ActionError::bad_request(
                     "INVALID_REQUEST",
-                    "decision must be 'accept' or 'decline'",
+                    "decision must be 'accept', 'decline', 'request', or 'cancel'",
                 ))
             }
         };
@@ -523,7 +525,7 @@ impl AppBridge {
 
         if let Some(mock) = &self.mock_state {
             let mut m = mock.lock().await;
-            m.handle_swap(kind, id, accept)?;
+            m.handle_swap(kind, id, action)?;
             drop(m);
             self.sync_from_mock().await;
             return Ok(());
@@ -532,12 +534,12 @@ impl AppBridge {
         let client = client_opt.ok_or_else(ActionError::disconnected)?;
         if kind == "pickOrder" {
             client
-                .respond_pick_order_swap(id, accept)
+                .respond_pick_order_swap(id, action)
                 .await
                 .map_err(ActionError::from_lcu)
         } else {
             client
-                .respond_trade(id, accept)
+                .respond_trade(id, action)
                 .await
                 .map_err(ActionError::from_lcu)
         }

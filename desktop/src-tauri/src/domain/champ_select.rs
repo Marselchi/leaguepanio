@@ -49,6 +49,16 @@ pub struct IncomingSwapDto {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AvailableSwapDto {
+    pub kind: String,
+    pub id: i64,
+    pub cell_id: i64,
+    pub target_label: String,
+    pub state: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ChampSelectDto {
     pub phase_name: String,
     pub phase_end_time_ms: i64,
@@ -62,6 +72,8 @@ pub struct ChampSelectDto {
     pub their_team_bans: Vec<i64>,
     pub my_selection: Option<MySelectionDto>,
     pub incoming_swap: Option<IncomingSwapDto>,
+    #[serde(default)]
+    pub available_swaps: Vec<AvailableSwapDto>,
     pub allow_duplicate_picks: bool,
 }
 
@@ -151,6 +163,7 @@ pub fn normalize_champ_select(
         });
 
     let incoming_swap = resolve_incoming_swap(session, &my_team);
+    let available_swaps = collect_available_swaps(session, &my_team);
 
     let mut bench_champion_ids: Vec<i64> = session
         .bench_champions
@@ -186,8 +199,58 @@ pub fn normalize_champ_select(
         their_team_bans: session.bans.their_team_bans.clone(),
         my_selection,
         incoming_swap,
+        available_swaps,
         allow_duplicate_picks: session.allow_duplicate_picks,
     }
+}
+
+fn collect_available_swaps(
+    session: &LcuChampSelectSession,
+    my_team: &[TeamMemberDto],
+) -> Vec<AvailableSwapDto> {
+    let mut out = Vec::new();
+    for swap in &session.pick_order_swaps {
+        if swap.cell_id == session.local_player_cell_id {
+            continue;
+        }
+        if swap.state.eq_ignore_ascii_case("AVAILABLE") || swap.state.eq_ignore_ascii_case("SENT")
+        {
+            let label = my_team
+                .iter()
+                .find(|m| m.cell_id == swap.cell_id)
+                .map(|m| m.display_name.clone())
+                .unwrap_or_else(|| "Teammate".to_string());
+            out.push(AvailableSwapDto {
+                kind: "pickOrder".to_string(),
+                id: swap.id,
+                cell_id: swap.cell_id,
+                target_label: label,
+                state: swap.state.clone(),
+            });
+        }
+    }
+    for trade in &session.trades {
+        if trade.cell_id == session.local_player_cell_id {
+            continue;
+        }
+        if trade.state.eq_ignore_ascii_case("AVAILABLE")
+            || trade.state.eq_ignore_ascii_case("SENT")
+        {
+            let label = my_team
+                .iter()
+                .find(|m| m.cell_id == trade.cell_id)
+                .map(|m| m.display_name.clone())
+                .unwrap_or_else(|| "Teammate".to_string());
+            out.push(AvailableSwapDto {
+                kind: "trade".to_string(),
+                id: trade.id,
+                cell_id: trade.cell_id,
+                target_label: label,
+                state: trade.state.clone(),
+            });
+        }
+    }
+    out
 }
 
 fn resolve_incoming_swap(

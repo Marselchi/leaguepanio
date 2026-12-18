@@ -52,9 +52,36 @@ fun RunesScreen(
     onBack: () -> Unit
 ) {
     var selectedTab by remember { mutableIntStateOf(0) }
-    val styles = perksMetadata?.styles.orEmpty()
-    val perksMap = remember(perksMetadata) {
-        perksMetadata?.perks?.associateBy { it.id }.orEmpty()
+    val ddStyles by ddragon.runeStyles.collectAsState()
+    val ddPerks by ddragon.perksInfo.collectAsState()
+
+    val ddStylesById = remember(ddStyles) { ddStyles.associateBy { it.id } }
+    val styles = remember(perksMetadata, ddStyles) {
+        val rawStyles = perksMetadata?.styles?.takeIf { it.isNotEmpty() } ?: ddStyles
+        rawStyles.map { style ->
+            val ddStyle = ddStylesById[style.id]
+            style.copy(
+                name = ddStyle?.name?.takeIf { it.isNotBlank() } ?: style.name,
+                iconPath = ddStyle?.iconPath?.takeIf { it.isNotBlank() } ?: style.iconPath,
+                statShardRows = style.statShardRows.ifEmpty { DataDragonRepository.defaultStatShardRows() }
+            )
+        }
+    }
+    val perksMap = remember(perksMetadata, ddPerks) {
+        buildMap {
+            putAll(ddPerks)
+            perksMetadata?.perks?.forEach { lcuPerk ->
+                val dd = ddPerks[lcuPerk.id]
+                put(
+                    lcuPerk.id,
+                    PerkInfoDto(
+                        id = lcuPerk.id,
+                        name = dd?.name?.takeIf { it.isNotBlank() } ?: lcuPerk.name,
+                        iconPath = dd?.iconPath?.takeIf { it.isNotBlank() } ?: lcuPerk.iconPath
+                    )
+                )
+            }
+        }
     }
 
     // Editor state initialized from active page or first available styles
@@ -80,13 +107,13 @@ fun RunesScreen(
     val primaryStyle = styles.firstOrNull { it.id == primaryStyleId }
     val subStyle = styles.firstOrNull { it.id == subStyleId }
 
-    var primarySlots by remember(primaryStyleId, activePage?.id) {
+    var primarySlots by remember(primaryStyle, activePage?.id) {
         mutableStateOf(defaultPrimarySlots(primaryStyle, activePage))
     }
-    var secondaryPicks by remember(subStyleId, activePage?.id) {
+    var secondaryPicks by remember(subStyle, activePage?.id) {
         mutableStateOf(defaultSecondaryPicks(subStyle, activePage))
     }
-    var shardSelections by remember(primaryStyleId, activePage?.id) {
+    var shardSelections by remember(primaryStyle, activePage?.id) {
         mutableStateOf(defaultShards(primaryStyle, activePage))
     }
 
