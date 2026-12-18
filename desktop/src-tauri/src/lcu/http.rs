@@ -265,6 +265,20 @@ impl LcuHttpClient {
             .await
     }
 
+    pub async fn get_subset_champion_list(&self) -> Result<Vec<i64>, LcuHttpError> {
+        match self
+            .get_json("/lol-lobby-team-builder/champ-select/v1/subset-champion-list")
+            .await
+        {
+            Ok(ids) => Ok(ids),
+            Err(LcuHttpError::Status { status: 404, .. }) => {
+                self.get_json("/lol-champ-select/v1/subset-champion-list")
+                    .await
+            }
+            Err(e) => Err(e),
+        }
+    }
+
     pub async fn get_rune_pages(&self) -> Result<Vec<LcuRunePage>, LcuHttpError> {
         self.get_json("/lol-perks/v1/pages").await
     }

@@ -143,6 +143,7 @@ data class ChampSelectDto(
     val phaseEndTimeMs: Long = 0L,
     val benchEnabled: Boolean = false,
     val benchChampionIds: List<Int> = emptyList(),
+    val personalCards: List<Int> = emptyList(),
     val isAram: Boolean = false,
     val isMayhem: Boolean = false,
     val runesEnabled: Boolean = true,

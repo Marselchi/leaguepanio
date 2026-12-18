@@ -207,7 +207,15 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop/src-tauri
-          shared-key: desktop-rust-ring
+          prefix-key: v3-release
+          shared-key: desktop-release-opt1
+
+      - name: Exclude workspace from Windows Defender scan
+        shell: pwsh
+        run: |
+          try {
+            Add-MpPreference -ExclusionPath $PWD, $env:CARGO_HOME, "$env:USERPROFILE\.cargo" -ErrorAction SilentlyContinue
+          } catch {}
 
       - name: Install dependencies and build Tauri NSIS installer
         working-directory: desktop

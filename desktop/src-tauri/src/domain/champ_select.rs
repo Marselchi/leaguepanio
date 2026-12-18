@@ -76,6 +76,8 @@ pub struct ChampSelectDto {
     pub bench_enabled: bool,
     pub bench_champion_ids: Vec<i64>,
     #[serde(default)]
+    pub personal_cards: Vec<i64>,
+    #[serde(default)]
     pub is_aram: bool,
     #[serde(default)]
     pub is_mayhem: bool,
@@ -139,13 +141,22 @@ pub fn normalize_champ_select(
     session: &LcuChampSelectSession,
     now_ms: i64,
 ) -> ChampSelectDto {
-    normalize_champ_select_with_queue(session, now_ms, None)
+    normalize_champ_select_with_context(session, now_ms, None, &[])
 }
 
 pub fn normalize_champ_select_with_queue(
     session: &LcuChampSelectSession,
     now_ms: i64,
     queue: Option<&QueueMeta>,
+) -> ChampSelectDto {
+    normalize_champ_select_with_context(session, now_ms, queue, &[])
+}
+
+pub fn normalize_champ_select_with_context(
+    session: &LcuChampSelectSession,
+    now_ms: i64,
+    queue: Option<&QueueMeta>,
+    subset_ids: &[i64],
 ) -> ChampSelectDto {
     let local_player_action = resolve_local_player_action(session);
 
@@ -237,11 +248,19 @@ pub fn normalize_champ_select_with_queue(
         0
     };
 
+    let personal_cards = collect_personal_aram_cards(
+        session,
+        subset_ids,
+        &bench_champion_ids,
+        is_aram,
+    );
+
     ChampSelectDto {
         phase_name: session.timer.phase.clone(),
         phase_end_time_ms,
         bench_enabled: session.bench_enabled,
         bench_champion_ids,
+        personal_cards,
         is_aram,
         is_mayhem,
         runes_enabled,
@@ -259,6 +278,66 @@ pub fn normalize_champ_select_with_queue(
         available_swaps,
         allow_duplicate_picks: session.allow_duplicate_picks,
     }
+}
+
+fn extract_champ_ids_from_value(val: &serde_json::Value, out: &mut Vec<i64>) {
+    let Some(arr) = val.as_array() else {
+        return;
+    };
+    for item in arr {
+        if let Some(id) = item.as_i64().filter(|&id| id > 0) {
+            if !out.contains(&id) {
+                out.push(id);
+            }
+        } else if let Some(id) = item
+            .get("championId")
+            .and_then(|v| v.as_i64())
+            .filter(|&id| id > 0)
+        {
+            if !out.contains(&id) {
+                out.push(id);
+            }
+        }
+    }
+}
+
+fn collect_personal_aram_cards(
+    session: &LcuChampSelectSession,
+    subset_ids: &[i64],
+    bench_ids: &[i64],
+    is_aram: bool,
+) -> Vec<i64> {
+    if !is_aram {
+        return Vec::new();
+    }
+    let mut cards = Vec::new();
+    for &id in subset_ids {
+        if id > 0 && !cards.contains(&id) {
+            cards.push(id);
+        }
+    }
+
+    for (k, v) in &session.extra {
+        let lower = k.to_lowercase();
+        if lower.contains("card") || lower.contains("subset") || lower.contains("choice") {
+            extract_champ_ids_from_value(v, &mut cards);
+        }
+    }
+    if let Some(me) = session
+        .my_team
+        .iter()
+        .find(|m| m.cell_id == session.local_player_cell_id)
+    {
+        for (k, v) in &me.extra {
+            let lower = k.to_lowercase();
+            if lower.contains("card") || lower.contains("subset") || lower.contains("choice") {
+                extract_champ_ids_from_value(v, &mut cards);
+            }
+        }
+    }
+
+    cards.retain(|id| !bench_ids.contains(id));
+    cards
 }
 
 fn collect_available_swaps(

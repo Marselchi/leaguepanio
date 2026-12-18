@@ -37,7 +37,7 @@ fun ReadyCheckCard(
         )
     }
 
-    val totalMs = max(1000L, (readyCheck.timerSeconds * 1000.0).toLong())
+    val totalMs = max(max(12_000L, readyCheck.timeRemainingMs), (readyCheck.timerSeconds * 1000.0).toLong())
     var remainingMs by remember(readyCheck.timeRemainingMs, readyCheck.state) {
         mutableLongStateOf(readyCheck.timeRemainingMs)
     }

@@ -1,4 +1,6 @@
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::HashMap;
 
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]
 #[serde(rename_all = "camelCase")]
@@ -70,11 +72,15 @@ pub struct LcuChampSelectSession {
     #[serde(default)]
     pub allow_duplicate_picks: bool,
     #[serde(default)]
+    pub allow_subset_champion_picks: bool,
+    #[serde(default)]
     pub allow_rerolling: bool,
     #[serde(default)]
     pub rerolls_remaining: i32,
     #[serde(default)]
     pub is_custom_game: bool,
+    #[serde(flatten, default)]
+    pub extra: HashMap<String, Value>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]
@@ -135,6 +141,8 @@ pub struct LcuTeamMember {
     pub spell2_id: i64,
     #[serde(default)]
     pub team: i32,
+    #[serde(flatten, default)]
+    pub extra: HashMap<String, Value>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, Default)]

@@ -1,5 +1,5 @@
 use crate::domain::champ_select::{
-    normalize_champ_select_with_queue, normalize_spell_selection, resolve_local_player_action,
+    normalize_champ_select_with_context, normalize_spell_selection, resolve_local_player_action,
     validate_lock_action, ChampSelectDto, QueueMeta,
 };
 use crate::domain::runes::{
@@ -144,6 +144,9 @@ pub struct InternalState {
     pub gameflow_queue: Option<QueueMeta>,
     pub ready_check: Option<LcuReadyCheck>,
     pub ready_check_observed_at: Option<Instant>,
+    pub ready_check_prev_timer: Option<f64>,
+    pub ready_check_is_elapsed: bool,
+    pub ready_check_total_secs: f64,
     pub champ_select_raw: Option<LcuChampSelectSession>,
     pub champ_select_observed_at: Option<Instant>,
     pub champ_select_phase_end_ms: i64,
@@ -154,13 +157,59 @@ pub struct InternalState {
     pub max_rune_page_count: u32,
     pub pickable_champion_ids: Vec<i64>,
     pub bannable_champion_ids: Vec<i64>,
+    pub subset_champion_ids: Vec<i64>,
     pub perks_metadata: PerksMetadataDto,
 }
 
 impl InternalState {
+    pub fn set_ready_check(&mut self, rc_opt: Option<LcuReadyCheck>, is_mock: bool) {
+        let now = Instant::now();
+        match rc_opt {
+            None => {
+                self.ready_check = None;
+                self.ready_check_observed_at = None;
+                self.ready_check_prev_timer = None;
+                self.ready_check_is_elapsed = false;
+                self.ready_check_total_secs = 12.0;
+            }
+            Some(rc) => {
+                if is_mock {
+                    self.ready_check_is_elapsed = false;
+                    self.ready_check_total_secs = rc.timer.max(12.0);
+                } else if let Some(prev) = self.ready_check_prev_timer {
+                    if rc.timer > prev + 0.05 {
+                        self.ready_check_is_elapsed = true;
+                    } else if rc.timer < prev - 0.05 {
+                        self.ready_check_is_elapsed = false;
+                    }
+                    if self.ready_check_total_secs < 12.0 {
+                        self.ready_check_total_secs = 12.0;
+                    }
+                } else {
+                    // Live LCU ReadyCheck starts at 0.0 and counts UP to 12.0s.
+                    self.ready_check_is_elapsed = rc.timer <= 3.5;
+                    self.ready_check_total_secs = if self.ready_check_is_elapsed {
+                        12.0
+                    } else {
+                        rc.timer.max(12.0)
+                    };
+                }
+                self.ready_check_prev_timer = Some(rc.timer);
+                self.ready_check = Some(rc);
+                self.ready_check_observed_at = Some(now);
+            }
+        }
+    }
+
     pub fn to_ready_check_dto(&self) -> Option<ReadyCheckDto> {
         let rc = self.ready_check.as_ref()?;
-        let total_ms = (rc.timer * 1000.0).round() as i64;
+        let total_secs = self.ready_check_total_secs.max(12.0);
+        let base_remaining_secs = if self.ready_check_is_elapsed {
+            (total_secs - rc.timer).max(0.0)
+        } else {
+            rc.timer.max(0.0)
+        };
+        let total_ms = (base_remaining_secs * 1000.0).round() as i64;
         let elapsed = self
             .ready_check_observed_at
             .map(|t| t.elapsed().as_millis() as i64)
@@ -169,7 +218,7 @@ impl InternalState {
         Some(ReadyCheckDto {
             state: rc.state.clone(),
             player_response: rc.player_response.clone(),
-            timer_seconds: rc.timer,
+            timer_seconds: total_secs,
             time_remaining_ms: remaining,
         })
     }
@@ -185,10 +234,11 @@ impl InternalState {
             adjusted.timer.adjusted_time_left_in_phase =
                 (adjusted.timer.adjusted_time_left_in_phase - elapsed).max(0);
         }
-        let mut dto = normalize_champ_select_with_queue(
+        let mut dto = normalize_champ_select_with_context(
             &adjusted,
             now_epoch_ms(),
             self.gameflow_queue.as_ref(),
+            &self.subset_champion_ids,
         );
         if self.champ_select_phase_end_ms > 0 {
             dto.phase_end_time_ms = self.champ_select_phase_end_ms;
@@ -578,7 +628,7 @@ impl AppBridge {
                     "Not in ChampSelect",
                 ));
             };
-            if !cs.bench_enabled {
+            if !cs.bench_enabled && st.subset_champion_ids.is_empty() {
                 return Err(ActionError::bad_request(
                     "INVALID_ACTION",
                     "ARAM bench is not enabled in this mode",
@@ -852,8 +902,7 @@ impl AppBridge {
         st.lcu_connected = true;
         st.gameflow_phase = m.gameflow_phase.clone();
         st.gameflow_queue = m.gameflow_queue.clone();
-        st.ready_check = m.ready_check.clone();
-        st.ready_check_observed_at = Some(now_inst);
+        st.set_ready_check(m.ready_check.clone(), true);
         st.champ_select_phase_end_ms = m
             .champ_select
             .as_ref()
@@ -868,6 +917,7 @@ impl AppBridge {
         st.max_rune_page_count = 20;
         st.pickable_champion_ids = m.pickable_champion_ids.clone();
         st.bannable_champion_ids = m.bannable_champion_ids.clone();
+        st.subset_champion_ids = m.subset_champion_ids.clone();
         st.perks_metadata = m.perks_metadata.clone();
         drop(m);
         drop(st);
@@ -1018,6 +1068,11 @@ async fn hydrate_snapshot(bridge: &Arc<AppBridge>, client: &LcuHttpClient) -> bo
     } else {
         Vec::new()
     };
+    let subset = if phase == "ChampSelect" {
+        client.get_subset_champion_list().await.unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let raw_pages = client.get_rune_pages().await.unwrap_or_default();
     let current_page_obj = client.get_current_rune_page().await.ok();
     let (rune_pages, current_page) = merge_rune_pages_with_current(raw_pages, current_page_obj);
@@ -1035,8 +1090,7 @@ async fn hydrate_snapshot(bridge: &Arc<AppBridge>, client: &LcuHttpClient) -> bo
         game_mode: g.game_data.queue.game_mode,
         queue_name: g.game_data.queue.name,
     });
-    st.ready_check = ready_check;
-    st.ready_check_observed_at = Some(now_inst);
+    st.set_ready_check(ready_check, false);
     st.champ_select_phase_end_ms = champ_select
         .as_ref()
         .map(|cs| now + cs.timer.adjusted_time_left_in_phase.max(0))
@@ -1051,6 +1105,7 @@ async fn hydrate_snapshot(bridge: &Arc<AppBridge>, client: &LcuHttpClient) -> bo
     }
     st.pickable_champion_ids = pickable;
     st.bannable_champion_ids = bannable;
+    st.subset_champion_ids = subset;
     if !styles.is_empty() {
         st.perks_metadata = build_perks_metadata("live".to_string(), &styles, &perks);
     }
@@ -1074,13 +1129,14 @@ async fn handle_lcu_ws_event(
                 let prev = st.gameflow_phase.clone();
                 st.gameflow_phase = new_phase.clone();
                 if new_phase != "ReadyCheck" {
-                    st.ready_check = None;
+                    st.set_ready_check(None, false);
                 }
                 if new_phase != "ChampSelect" {
                     st.champ_select_raw = None;
                     st.champ_select_phase_end_ms = 0;
                     st.pickable_champion_ids.clear();
                     st.bannable_champion_ids.clear();
+                    st.subset_champion_ids.clear();
                 } else if prev != "ChampSelect" {
                     entered_champ_select = true;
                 }
@@ -1099,14 +1155,14 @@ async fn handle_lcu_ws_event(
             if new_phase == "ReadyCheck" {
                 if let Ok(rc) = client.get_ready_check().await {
                     let mut st = bridge.state.write().await;
-                    st.ready_check = Some(rc);
-                    st.ready_check_observed_at = Some(Instant::now());
+                    st.set_ready_check(Some(rc), false);
                 }
             }
             if entered_champ_select {
                 let gf_session = client.get_gameflow_session().await.ok();
                 let pickable = client.get_pickable_champion_ids().await.unwrap_or_default();
                 let bannable = client.get_bannable_champion_ids().await.unwrap_or_default();
+                let subset = client.get_subset_champion_list().await.unwrap_or_default();
                 let sess = client.get_champ_select_session().await.ok();
                 let raw_pages = client.get_rune_pages().await.ok();
                 let current_page_obj = client.get_current_rune_page().await.ok();
@@ -1121,6 +1177,7 @@ async fn handle_lcu_ws_event(
                 }
                 st.pickable_champion_ids = pickable;
                 st.bannable_champion_ids = bannable;
+                st.subset_champion_ids = subset;
                 if let Some(pages) = raw_pages {
                     let (merged, current_id) =
                         merge_rune_pages_with_current(pages, current_page_obj);
@@ -1155,8 +1212,7 @@ async fn handle_lcu_ws_event(
                 } else {
                     false
                 };
-                st.ready_check = rc_opt;
-                st.ready_check_observed_at = Some(Instant::now());
+                st.set_ready_check(rc_opt, false);
                 (st.to_ready_check_dto(), promoted)
             };
             if phase_promoted {
@@ -1167,25 +1223,41 @@ async fn handle_lcu_ws_event(
             }
         }
         LcuWsEvent::ChampSelectSession(sess_opt) => {
-            let should_fetch_pickable = {
+            let (should_fetch_pickable, should_fetch_subset) = {
                 let st = bridge.state.read().await;
-                sess_opt.as_ref().is_some_and(|s| {
-                    st.pickable_champion_ids.is_empty() || s.bench_enabled
-                })
+                (
+                    sess_opt
+                        .as_ref()
+                        .is_some_and(|s| st.pickable_champion_ids.is_empty() || s.bench_enabled),
+                    sess_opt
+                        .as_ref()
+                        .is_some_and(|s| s.bench_enabled || s.allow_subset_champion_picks),
+                )
             };
             let refreshed_pickable = if should_fetch_pickable {
                 client.get_pickable_champion_ids().await.ok()
             } else {
                 None
             };
+            let refreshed_subset = if should_fetch_subset {
+                client.get_subset_champion_list().await.ok()
+            } else {
+                None
+            };
 
             let now = now_epoch_ms();
-            let (dto_opt, pickable_changed) = {
+            let (dto_opt, list_changed) = {
                 let mut st = bridge.state.write().await;
                 let mut changed = false;
                 if let Some(p) = refreshed_pickable {
                     if p != st.pickable_champion_ids {
                         st.pickable_champion_ids = p;
+                        changed = true;
+                    }
+                }
+                if let Some(sub) = refreshed_subset {
+                    if sub != st.subset_champion_ids {
+                        st.subset_champion_ids = sub;
                         changed = true;
                     }
                 }
@@ -1197,7 +1269,7 @@ async fn handle_lcu_ws_event(
                 st.champ_select_observed_at = Some(Instant::now());
                 (st.to_champ_select_dto(), changed)
             };
-            if pickable_changed {
+            if list_changed {
                 bridge.broadcast_snapshot().await;
             }
             if let Ok(val) = serde_json::to_value(dto_opt) {
@@ -1208,6 +1280,13 @@ async fn handle_lcu_ws_event(
             {
                 let mut st = bridge.state.write().await;
                 st.pickable_champion_ids = ids;
+            }
+            bridge.broadcast_snapshot().await;
+        }
+        LcuWsEvent::SubsetChampions(ids) => {
+            {
+                let mut st = bridge.state.write().await;
+                st.subset_champion_ids = ids;
             }
             bridge.broadcast_snapshot().await;
         }
@@ -1350,5 +1429,33 @@ mod tests {
         assert!(merged[0].current && merged[0].is_active);
         assert!(!merged[1].current && !merged[1].is_active);
         assert!(!merged[2].current && !merged[2].is_active);
+    }
+
+    #[test]
+    fn converts_live_lcu_elapsed_ready_check_timer_to_countdown() {
+        let mut st = InternalState::default();
+        st.set_ready_check(
+            Some(LcuReadyCheck {
+                state: "InProgress".into(),
+                player_response: "None".into(),
+                timer: 1.0,
+                dodge_warning: "None".into(),
+            }),
+            false,
+        );
+        let d1 = st.to_ready_check_dto().unwrap();
+        assert!((10_500..=11_100).contains(&d1.time_remaining_ms));
+
+        st.set_ready_check(
+            Some(LcuReadyCheck {
+                state: "InProgress".into(),
+                player_response: "None".into(),
+                timer: 4.0,
+                dodge_warning: "None".into(),
+            }),
+            false,
+        );
+        let d2 = st.to_ready_check_dto().unwrap();
+        assert!((7_500..=8_100).contains(&d2.time_remaining_ms));
     }
 }

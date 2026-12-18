@@ -16,6 +16,7 @@ pub struct MockLcuState {
     pub current_rune_page_id: Option<i64>,
     pub pickable_champion_ids: Vec<i64>,
     pub bannable_champion_ids: Vec<i64>,
+    pub subset_champion_ids: Vec<i64>,
     pub perks_metadata: PerksMetadataDto,
     next_page_id: i64,
 }
@@ -168,6 +169,7 @@ impl MockLcuState {
             current_rune_page_id: Some(1001),
             pickable_champion_ids: vec![1, 22, 64, 81, 86, 103, 157, 222, 238, 412, 777],
             bannable_champion_ids: vec![1, 22, 64, 81, 86, 103, 105, 122, 157, 222, 238, 412, 777],
+            subset_champion_ids: Vec::new(),
             perks_metadata,
             next_page_id: 1002,
         }
@@ -253,6 +255,12 @@ impl MockLcuState {
             }]
         } else {
             vec![]
+        };
+
+        self.subset_champion_ids = if is_aram_mode {
+            vec![157, 103]
+        } else {
+            Vec::new()
         };
 
         self.champ_select = Some(LcuChampSelectSession {
@@ -355,9 +363,11 @@ impl MockLcuState {
             },
             trades: sample_trades,
             allow_duplicate_picks: false,
+            allow_subset_champion_picks: is_aram_mode,
             allow_rerolling: is_aram_mode,
             rerolls_remaining: if is_aram_mode { 2 } else { 0 },
             is_custom_game: false,
+            ..Default::default()
         });
     }
 
@@ -495,10 +505,11 @@ impl MockLcuState {
             .iter()
             .any(|b| b.champion_id == champion_id)
             && !sess.bench_champion_ids.contains(&champion_id)
+            && !self.subset_champion_ids.contains(&champion_id)
         {
             return Err(ActionError::bad_request(
                 "INVALID_ACTION",
-                "Champion is not on the ARAM bench",
+                "Champion is not available on the ARAM bench or cards",
             ));
         }
         if let Some(me) = sess

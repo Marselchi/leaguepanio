@@ -161,13 +161,20 @@ fun ChampSelectScreen(
         ?: (myMember?.championPickIntent ?: 0).takeIf { it > 0 }
         ?: (mySpells?.championId ?: 0)
     val myChampion = champById[myChampionId]
-    val aramPersonalCards = remember(pickableIds, champSelect.benchChampionIds, myChampionId, isAramMode) {
+    val aramPersonalCards = remember(
+        champSelect.personalCards,
+        pickableIds,
+        champSelect.benchChampionIds,
+        isAramMode
+    ) {
         if (!isAramMode) emptyList()
-        else {
+        else if (champSelect.personalCards.isNotEmpty()) {
+            champSelect.personalCards.filter { it > 0 && it !in champSelect.benchChampionIds }
+        } else {
             val cards = pickableIds.filter {
-                it > 0 && it != myChampionId && it !in champSelect.benchChampionIds
+                it > 0 && it !in champSelect.benchChampionIds
             }
-            if (cards.size in 1..8) cards else emptyList()
+            if (cards.size in 1..10) cards else emptyList()
         }
     }
     var swapPickerTarget by remember {

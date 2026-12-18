@@ -16,6 +16,8 @@ pub const LCU_WAMP_SUBSCRIPTIONS: &[&str] = &[
     "OnJsonApiEvent_lol-matchmaking_v1_ready-check",
     "OnJsonApiEvent_lol-champ-select_v1_session",
     "OnJsonApiEvent_lol-champ-select_v1_pickable-champion-ids",
+    "OnJsonApiEvent_lol-lobby-team-builder_champ-select_v1_subset-champion-list",
+    "OnJsonApiEvent_lol-champ-select_v1_subset-champion-list",
     "OnJsonApiEvent_lol-perks_v1_pages",
     "OnJsonApiEvent_lol-perks_v1_currentpage",
 ];
@@ -26,6 +28,7 @@ pub enum LcuWsEvent {
     ReadyCheck(Option<LcuReadyCheck>),
     ChampSelectSession(Option<LcuChampSelectSession>),
     PickableChampions(Vec<i64>),
+    SubsetChampions(Vec<i64>),
     RunePages(Vec<LcuRunePage>),
     CurrentRunePage(Option<LcuRunePage>),
 }
@@ -84,6 +87,16 @@ pub fn parse_wamp_event_frame(raw: &str) -> Option<LcuWsEvent> {
                 serde_json::from_value::<Vec<i64>>(payload.data)
                     .ok()
                     .map(LcuWsEvent::PickableChampions)
+            }
+        }
+        "OnJsonApiEvent_lol-lobby-team-builder_champ-select_v1_subset-champion-list"
+        | "OnJsonApiEvent_lol-champ-select_v1_subset-champion-list" => {
+            if is_delete || payload.data.is_null() {
+                Some(LcuWsEvent::SubsetChampions(Vec::new()))
+            } else {
+                serde_json::from_value::<Vec<i64>>(payload.data)
+                    .ok()
+                    .map(LcuWsEvent::SubsetChampions)
             }
         }
         "OnJsonApiEvent_lol-perks_v1_pages" => {
