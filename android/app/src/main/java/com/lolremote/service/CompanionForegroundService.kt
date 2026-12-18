@@ -79,29 +79,36 @@ class CompanionForegroundService : Service() {
                             return@collect
                         }
 
+                        val isReadyCheck = phase == "ReadyCheck" ||
+                            snap?.readyCheck?.state.equals("InProgress", ignoreCase = true)
+
                         val title = when (conn) {
-                            is ConnectionState.Connected -> "Наблюдение за очередью — $phase"
+                            is ConnectionState.Connected -> if (isReadyCheck) {
+                                "Luxcceptor — Матч найден!"
+                            } else {
+                                "Наблюдение за очередью — $phase"
+                            }
                             is ConnectionState.SearchingLan -> "Поиск ПК по Wi-Fi..."
                             is ConnectionState.Connecting -> "Подключение к ПК..."
                             is ConnectionState.Disconnected -> "Отключено: ${conn.reason}"
                             ConnectionState.Unpaired -> "Не привязан"
                         }
-                        val body = when (phase) {
-                            "Matchmaking" -> "Ожидание найденного матча..."
-                            "ReadyCheck" -> "МАТЧ НАЙДЕН! Нажмите, чтобы принять или отклонить."
-                            "ChampSelect" -> "Выбор чемпиона"
+                        val body = when {
+                            isReadyCheck -> "МАТЧ НАЙДЕН! Нажмите, чтобы принять или отклонить."
+                            phase == "Matchmaking" -> "Ожидание найденного матча..."
+                            phase == "ChampSelect" -> "Выбор чемпиона"
                             else -> if (snap?.lcuConnected == true) "Клиент League подключён" else "Ожидание клиента League"
                         }
 
                         val nm = getSystemService(NotificationManager::class.java)
                         nm.notify(STATUS_NOTIFICATION_ID, buildStatusNotification(title, body))
 
-                        if (phase == "ReadyCheck" && lastAlertedPhase != "ReadyCheck") {
+                        if (isReadyCheck && lastAlertedPhase != "ReadyCheck") {
                             triggerReadyCheckAlert()
-                        } else if (phase != "ReadyCheck" && lastAlertedPhase == "ReadyCheck") {
+                        } else if (!isReadyCheck && lastAlertedPhase == "ReadyCheck") {
                             nm.cancel(READY_CHECK_NOTIFICATION_ID)
                         }
-                        lastAlertedPhase = phase
+                        lastAlertedPhase = if (isReadyCheck) "ReadyCheck" else phase
                     }
             }
         }

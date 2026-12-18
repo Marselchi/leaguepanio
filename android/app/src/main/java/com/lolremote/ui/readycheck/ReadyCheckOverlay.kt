@@ -1,7 +1,8 @@
 package com.lolremote.ui.readycheck
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -12,7 +13,6 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.lolremote.data.protocol.ReadyCheckDto
-import com.lolremote.ui.theme.BgDark
 import com.lolremote.ui.theme.CrimsonRed
 import com.lolremote.ui.theme.EmeraldGreen
 import com.lolremote.ui.theme.HextechGold
@@ -21,11 +21,12 @@ import kotlin.math.ceil
 import kotlin.math.max
 
 @Composable
-fun ReadyCheckOverlay(
+fun ReadyCheckCard(
     readyCheck: ReadyCheckDto,
     lastError: String?,
     onAccept: () -> Unit,
-    onDecline: () -> Unit
+    onDecline: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
     var submitted by remember(readyCheck.state, readyCheck.playerResponse, lastError) {
@@ -37,11 +38,11 @@ fun ReadyCheckOverlay(
     }
 
     val totalMs = max(1000L, (readyCheck.timerSeconds * 1000.0).toLong())
-    var remainingMs by remember(readyCheck.timeRemainingMs) {
+    var remainingMs by remember(readyCheck.timeRemainingMs, readyCheck.state) {
         mutableLongStateOf(readyCheck.timeRemainingMs)
     }
 
-    LaunchedEffect(readyCheck.timeRemainingMs) {
+    LaunchedEffect(readyCheck.timeRemainingMs, readyCheck.state) {
         val start = System.currentTimeMillis()
         while (remainingMs > 0L) {
             val elapsed = System.currentTimeMillis() - start
@@ -53,21 +54,24 @@ fun ReadyCheckOverlay(
     val progress = (remainingMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
     val secondsDisplay = ceil(remainingMs / 1000.0).toInt()
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(BgDark.copy(alpha = 0.96f))
-            .padding(24.dp),
-        contentAlignment = Alignment.Center
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface
+        ),
+        border = BorderStroke(2.dp, HextechGold)
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(24.dp),
-            modifier = Modifier.fillMaxWidth()
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp)
         ) {
             Text(
                 text = "МАТЧ НАЙДЕН",
-                style = MaterialTheme.typography.headlineMedium,
+                style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.ExtraBold,
                 color = HextechGold
             )
@@ -75,14 +79,14 @@ fun ReadyCheckOverlay(
             Box(contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(
                     progress = { progress },
-                    modifier = Modifier.size(156.dp),
-                    strokeWidth = 10.dp,
-                    color = HextechGold,
+                    modifier = Modifier.size(132.dp),
+                    strokeWidth = 9.dp,
+                    color = if (secondsDisplay <= 4) CrimsonRed else HextechGold,
                     trackColor = MaterialTheme.colorScheme.surfaceVariant
                 )
                 Text(
                     text = "${secondsDisplay}с",
-                    style = MaterialTheme.typography.displaySmall,
+                    style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -90,10 +94,10 @@ fun ReadyCheckOverlay(
             if (lastError != null) {
                 Text(
                     text = lastError,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = MaterialTheme.typography.bodySmall,
                     color = CrimsonRed
                 )
-            } else if (submitted || readyCheck.playerResponse != "None") {
+            } else if (submitted || (readyCheck.playerResponse != "None" && readyCheck.playerResponse.isNotBlank())) {
                 Text(
                     text = "Ответ: ${
                         when (readyCheck.playerResponse) {
@@ -102,8 +106,9 @@ fun ReadyCheckOverlay(
                             else -> "Отправлено"
                         }
                     }",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    style = MaterialTheme.typography.titleSmall,
+                    color = EmeraldGreen,
+                    fontWeight = FontWeight.SemiBold
                 )
             }
 
@@ -120,7 +125,7 @@ fun ReadyCheckOverlay(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(64.dp)
+                    .height(58.dp)
             ) {
                 Text(
                     text = "ПРИНЯТЬ",
@@ -137,9 +142,10 @@ fun ReadyCheckOverlay(
                 },
                 enabled = !submitted,
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonRed),
+                border = BorderStroke(1.5.dp, CrimsonRed.copy(alpha = 0.7f)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(56.dp)
+                    .height(48.dp)
             ) {
                 Text(
                     text = "ОТКЛОНИТЬ",

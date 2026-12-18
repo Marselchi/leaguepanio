@@ -27,7 +27,6 @@ import com.lolremote.ui.navigation.LobbyRoute
 import com.lolremote.ui.navigation.PairingRoute
 import com.lolremote.ui.navigation.RunesRoute
 import com.lolremote.ui.pairing.PairingScreen
-import com.lolremote.ui.readycheck.ReadyCheckOverlay
 import com.lolremote.ui.runes.RunesScreen
 import com.lolremote.ui.theme.LoLRemoteTheme
 import dagger.hilt.android.AndroidEntryPoint
@@ -81,7 +80,7 @@ private fun LoLRemoteRoot(viewModel: MainViewModel = hiltViewModel()) {
     )
 
     // Automatically route based on pairing & gameflow transitions while preserving RunesRoute
-    LaunchedEffect(pairedServer, snapshot?.gameflowPhase) {
+    LaunchedEffect(pairedServer, snapshot?.gameflowPhase, snapshot?.readyCheck?.state) {
         val currentTop = backStack.lastOrNull()
         if (pairedServer == null) {
             if (currentTop != PairingRoute) {
@@ -92,7 +91,15 @@ private fun LoLRemoteRoot(viewModel: MainViewModel = hiltViewModel()) {
         }
 
         val phase = snapshot?.gameflowPhase
-        if (phase == "ChampSelect" && snapshot?.champSelect != null) {
+        val isReadyCheck = phase == "ReadyCheck" ||
+            snapshot?.readyCheck?.state.equals("InProgress", ignoreCase = true)
+
+        if (isReadyCheck) {
+            if (currentTop != LobbyRoute) {
+                backStack.clear()
+                backStack.add(LobbyRoute)
+            }
+        } else if (phase == "ChampSelect" && snapshot?.champSelect != null) {
             if (currentTop != ChampSelectRoute && currentTop != RunesRoute) {
                 backStack.clear()
                 backStack.add(LobbyRoute)
@@ -137,11 +144,14 @@ private fun LoLRemoteRoot(viewModel: MainViewModel = hiltViewModel()) {
 
                 entry<LobbyRoute> {
                     LobbyScreen(
-                        serverName = pairedServer?.serverName ?: "Desktop PC",
+                        serverName = pairedServer?.serverName ?: "ПК",
                         connectionState = connectionState,
                         snapshot = snapshot,
                         queueWatchEnabled = queueWatchEnabled,
+                        lastError = lastError,
                         onToggleQueueWatch = viewModel::setQueueWatchEnabled,
+                        onAcceptReadyCheck = { viewModel.sendReadyCheck("accept") },
+                        onDeclineReadyCheck = { viewModel.sendReadyCheck("decline") },
                         onReconnect = viewModel::reconnectNow,
                         onOpenRunes = { backStack.add(RunesRoute) },
                         onOpenPairing = { backStack.add(PairingRoute) }
@@ -205,15 +215,5 @@ private fun LoLRemoteRoot(viewModel: MainViewModel = hiltViewModel()) {
                 }
             }
         )
-
-        val readyCheck = snapshot?.readyCheck
-        if (snapshot?.gameflowPhase == "ReadyCheck" && readyCheck != null) {
-            ReadyCheckOverlay(
-                readyCheck = readyCheck,
-                lastError = lastError,
-                onAccept = { viewModel.sendReadyCheck("accept") },
-                onDecline = { viewModel.sendReadyCheck("decline") }
-            )
-        }
     }
 }

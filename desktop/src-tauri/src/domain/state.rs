@@ -311,7 +311,12 @@ impl AppBridge {
 
         {
             let st = self.state.read().await;
-            if st.gameflow_phase != "ReadyCheck" {
+            let in_ready_check = st.gameflow_phase == "ReadyCheck"
+                || st
+                    .ready_check
+                    .as_ref()
+                    .is_some_and(|rc| rc.state == "InProgress");
+            if !in_ready_check {
                 return Err(ActionError::conflict(
                     "NOT_YOUR_TURN",
                     "Not currently in ReadyCheck phase",
@@ -1071,6 +1076,13 @@ async fn handle_lcu_ws_event(
                     st.perks_metadata = build_perks_metadata("live".to_string(), &styles, &perks);
                 }
             }
+            if new_phase == "ReadyCheck" {
+                if let Ok(rc) = client.get_ready_check().await {
+                    let mut st = bridge.state.write().await;
+                    st.ready_check = Some(rc);
+                    st.ready_check_observed_at = Some(Instant::now());
+                }
+            }
             if entered_champ_select {
                 let gf_session = client.get_gameflow_session().await.ok();
                 let pickable = client.get_pickable_champion_ids().await.unwrap_or_default();
@@ -1110,12 +1122,26 @@ async fn handle_lcu_ws_event(
             bridge.broadcast_snapshot().await;
         }
         LcuWsEvent::ReadyCheck(rc_opt) => {
-            let dto_opt = {
+            let (dto_opt, phase_promoted) = {
                 let mut st = bridge.state.write().await;
+                let was_ready_check = st.gameflow_phase == "ReadyCheck";
+                let promoted = if !was_ready_check
+                    && rc_opt
+                        .as_ref()
+                        .is_some_and(|rc| rc.state.eq_ignore_ascii_case("InProgress"))
+                {
+                    st.gameflow_phase = "ReadyCheck".to_string();
+                    true
+                } else {
+                    false
+                };
                 st.ready_check = rc_opt;
                 st.ready_check_observed_at = Some(Instant::now());
-                st.to_ready_check_dto()
+                (st.to_ready_check_dto(), promoted)
             };
+            if phase_promoted {
+                bridge.broadcast_snapshot().await;
+            }
             if let Ok(val) = serde_json::to_value(dto_opt) {
                 bridge.emit_event("READY_CHECK_UPDATE", val);
             }

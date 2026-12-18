@@ -1,6 +1,8 @@
 package com.lolremote.ui.lobby
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.NotificationsActive
@@ -12,7 +14,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.lolremote.data.network.ConnectionState
+import com.lolremote.data.protocol.ReadyCheckDto
 import com.lolremote.data.protocol.StateSnapshotDto
+import com.lolremote.ui.readycheck.ReadyCheckCard
 import com.lolremote.ui.theme.ArcaneBlue
 import com.lolremote.ui.theme.EmeraldGreen
 import com.lolremote.ui.theme.HextechGold
@@ -23,13 +27,18 @@ fun LobbyScreen(
     connectionState: ConnectionState,
     snapshot: StateSnapshotDto?,
     queueWatchEnabled: Boolean,
+    lastError: String?,
     onToggleQueueWatch: (Boolean) -> Unit,
+    onAcceptReadyCheck: () -> Unit,
+    onDeclineReadyCheck: () -> Unit,
     onReconnect: () -> Unit,
     onOpenRunes: () -> Unit,
     onOpenPairing: () -> Unit
 ) {
     val phase = snapshot?.gameflowPhase ?: "None"
     val lcuConnected = snapshot?.lcuConnected == true
+    val isReadyCheckActive = phase == "ReadyCheck" ||
+        snapshot?.readyCheck?.state.equals("InProgress", ignoreCase = true)
 
     val phaseTitle = when {
         connectionState != ConnectionState.Connected -> when (connectionState) {
@@ -40,6 +49,7 @@ fun LobbyScreen(
             ConnectionState.Connected -> ""
         }
         !lcuConnected -> "Ожидание клиента League"
+        isReadyCheckActive -> "Матч найден — подтвердите готовность!"
         phase == "Matchmaking" -> "В очереди — ожидание матча..."
         phase == "Lobby" -> "В лобби"
         phase == "InProgress" || phase == "Loading" || phase == "GameStart" -> "Игра идёт (только просмотр)"
@@ -49,6 +59,7 @@ fun LobbyScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .verticalScroll(rememberScrollState())
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
@@ -73,6 +84,21 @@ fun LobbyScreen(
             IconButton(onClick = onOpenPairing) {
                 Icon(Icons.Default.Settings, contentDescription = "Настройки сервера")
             }
+        }
+
+        if (isReadyCheckActive) {
+            val activeReadyCheck = snapshot?.readyCheck ?: ReadyCheckDto(
+                state = "InProgress",
+                playerResponse = "None",
+                timerSeconds = 12.0,
+                timeRemainingMs = 12_000L
+            )
+            ReadyCheckCard(
+                readyCheck = activeReadyCheck,
+                lastError = lastError,
+                onAccept = onAcceptReadyCheck,
+                onDecline = onDeclineReadyCheck
+            )
         }
 
         Card(modifier = Modifier.fillMaxWidth()) {
